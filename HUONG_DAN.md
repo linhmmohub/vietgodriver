@@ -23,6 +23,8 @@ BOT_API_KEY=<giống BOT_API_KEY trên Vercel>
 Không có 2 dòng này thì bot chạy y như cũ.
 
 ## Các bước chuyển (làm theo thứ tự, có sao lưu trước)
+
+Lưu ý: biến FIREBASE_SERVICE_ACCOUNT_JSON phải được bật cho cả Production và Preview trên Vercel.
 1. Sao lưu Firestore: điền `FIREBASE_SERVICE_ACCOUNT_JSON` vào `.env` trong thư mục này rồi chạy `npm run sao-luu`.
 2. Đặt biến môi trường trên Vercel (xem `.env.example`), triển khai bản **xem trước** (`npx vercel`), đăng nhập thử.
 3. Thêm 2 dòng vào `.env` của bot, khởi động lại bot, xem web hiện “Bot Zalo đang kết nối”.
