@@ -46,6 +46,10 @@ export interface Driver {
   refundDate?: string;
   generalNote?: string;
   zaloName?: string;
+  /** Zalo đã gắn với tài xế: chỉ tài khoản này được điểm danh bằng mã của tài xế. */
+  zaloUserId?: string;
+  zaloBoundName?: string;
+  zaloBoundAt?: string;
   updatedAt?: string;
   [extra: string]: unknown;
 }
@@ -88,8 +92,8 @@ export interface AttendanceEvent {
   driverCode: string;
   driverName: string;
   date: string;
-  eventType: 'check_in' | 'check_out' | 'status_update' | 'lock' | 'unlock';
-  status: DayStatus;
+  eventType: 'check_in' | 'check_out' | 'status_update' | 'lock' | 'unlock' | 'checkin_rejected' | 'zalo_bound' | 'zalo_unbound';
+  status?: DayStatus;
   occurredAt: string;
   note?: string;
   recordedBy: 'driver' | 'dispatcher' | 'bot';
@@ -250,5 +254,9 @@ export function driverForBot(d: Driver) {
     shiftStatus: 'not_checked_in',
     online: false,
     isRevoked: false,
+    zaloUserId: String(d.zaloUserId || ''),
   };
 }
+
+/** Các trường gắn Zalo: chỉ bot (gắn lần đầu) và Quản trị (gỡ gắn) được đổi, form hồ sơ không ghi đè. */
+export const ZALO_BIND_FIELDS = ['zaloUserId', 'zaloBoundName', 'zaloBoundAt', 'zaloUnboundAt', 'zaloUnboundBy'] as const;

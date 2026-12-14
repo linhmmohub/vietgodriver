@@ -8,6 +8,7 @@ import { isActiveDriver, attendanceCode, addDays, type Attendance } from '../../
 
 const EVENT_TEXT: Record<string, string> = {
   check_in: 'điểm danh vào ca', check_out: 'kết thúc ca', status_update: 'đổi trạng thái', lock: 'bị khoá nhận đơn', unlock: 'được mở khoá nhận đơn',
+  checkin_rejected: 'bị chặn: người khác dùng mã điểm danh', zalo_bound: 'được gắn Zalo lần đầu', zalo_unbound: 'được gỡ gắn Zalo',
 };
 
 export default function Dashboard() {
@@ -74,14 +75,14 @@ export default function Dashboard() {
           {feed.length === 0 ? <Empty>Chưa có hoạt động hôm nay.</Empty> : (
             <ul className="divide-y divide-slate-100 max-h-[560px] overflow-y-auto">
               {feed.map(e => (
-                <li key={e.id} className="px-4 py-2.5 text-sm">
+                <li key={e.id} className={`px-4 py-2.5 text-sm ${e.eventType === 'checkin_rejected' ? 'bg-rose-50' : ''}`}>
                   <div className="flex items-center justify-between gap-2">
                     <span><b className="font-medium">{e.driverName}</b> {EVENT_TEXT[e.eventType] || e.eventType}</span>
                     <span className="text-xs text-slate-400 num shrink-0">{timeVN(e.occurredAt)}</span>
                   </div>
                   <div className="mt-0.5 flex items-center gap-1.5">
-                    <Tag tone={e.recordedBy === 'bot' ? 'sky' : 'slate'}>{e.recordedBy === 'bot' ? 'Zalo' : e.actor || 'Web'}</Tag>
-                    {e.note && <span className="text-xs text-slate-500 truncate">{e.note}</span>}
+                    <Tag tone={e.eventType === 'checkin_rejected' ? 'rose' : e.eventType === 'zalo_bound' ? 'amber' : e.recordedBy === 'bot' ? 'sky' : 'slate'}>{e.eventType === 'checkin_rejected' ? 'Chặn' : e.eventType === 'zalo_bound' ? 'Gắn Zalo' : e.recordedBy === 'bot' ? 'Zalo' : e.actor || 'Web'}</Tag>
+                    {e.note && <span className={`text-xs text-slate-500 ${e.eventType === 'checkin_rejected' || e.eventType === 'zalo_bound' ? '' : 'truncate'}`}>{e.note}</span>}
                   </div>
                 </li>
               ))}

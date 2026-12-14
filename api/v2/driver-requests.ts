@@ -3,8 +3,10 @@
 // POST {action:'submit', isNew, driver}: quản lý gửi yêu cầu thêm / sửa.
 // POST {action:'review', id, decision, note}: quản trị duyệt / từ chối yêu cầu.
 // POST {action:'reviewDriver', driverId, decision, note}: quản trị duyệt / từ chối hồ sơ đang "Chờ duyệt".
+// POST {action:'unbindZalo', driverId}: quản trị gỡ gắn Zalo của tài xế.
 import { adminDb } from '../_lib/admin.js';
 import { listDriverRequests, reviewDriverRequest, reviewPendingDriver, submitDriverRequest } from '../_lib/approvals.js';
+import { unbindZalo } from '../_lib/core.js';
 import { HttpError, handler, requireUser } from '../_lib/http.js';
 
 export default handler(['GET', 'POST'], async req => {
@@ -16,5 +18,6 @@ export default handler(['GET', 'POST'], async req => {
   if (who.role !== 'admin') throw new HttpError(403, 'forbidden', 'Chỉ Quản trị được duyệt.');
   if (body.action === 'review') return reviewDriverRequest(db, who, body);
   if (body.action === 'reviewDriver') return reviewPendingDriver(db, who, body);
+  if (body.action === 'unbindZalo') return unbindZalo(db, who, String(body.driverId || ''));
   throw new HttpError(400, 'bad_action');
 });

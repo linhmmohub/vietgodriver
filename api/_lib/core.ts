@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import {
   COL, type Attendance, type AttendanceEvent, type BotRecord, type Driver, type Role,
-  botRecordToAttendance, driverForBot, isActiveDriver, matchDriver, vnToday, addDays,
+  botRecordToAttendance, driverForBot, isActiveDriver, matchDriver, vnToday, addDays, digits,
 } from '../../shared/model.js';
 import { HttpError, hashPassword, verifyPassword } from './http.js';
 
@@ -86,6 +86,105 @@ export async function syncBotRecords(db: Firestore, records: BotRecord[], now = 
     results.push({ id: rec.id, result: outcome });
   }
   return results;
+}
+
+/* ---------------- Gắn Zalo với tài xế (chống điểm danh hộ) ---------------- */
+
+export interface ZaloEvent {
+  id: string;            // id do bot đặt, gửi lại nhiều lần không ghi trùng
+  type: 'bind' | 'rejected';
+  driverId: string;
+  driverPhone?: string;
+  zaloUserId: string;
+  zaloName?: string;
+  at?: string;           // ISO lúc tài xế nhắn
+  reason?: string;       // rejected: code_of_other | sender_bound_to_other
+  otherDriverName?: string;
+  message?: string;
+  groupName?: string;
+}
+export type ZaloResult = { id: string; result: 'bound' | 'already' | 'conflict' | 'logged' | 'no_driver' | 'invalid'; boundTo?: string; boundDriverName?: string };
+
+export async function applyZaloEvents(db: Firestore, events: ZaloEvent[], now = new Date()): Promise<ZaloResult[]> {
+  if (!Array.isArray(events)) return [];
+  const out: ZaloResult[] = [];
+  const nowIso = now.toISOString();
+  let drivers: Driver[] | null = null;
+  for (const ev of events.slice(0, 100)) {
+    const id = String(ev?.id || '').replace(/[^\w.-]/g, '').slice(0, 120);
+    const uid = String(ev?.zaloUserId || '').slice(0, 80);
+    if (!id || !uid || !ev.driverId || (ev.type !== 'bind' && ev.type !== 'rejected')) { out.push({ id, result: 'invalid' }); continue; }
+    drivers ??= await loadDrivers(db);
+    const phone = digits(ev.driverPhone);
+    const driver = drivers.find(d => d.id === ev.driverId) || (phone ? drivers.find(d => digits(d.phone) === phone) : undefined);
+    if (!driver) { out.push({ id, result: 'no_driver' }); continue; }
+    const at = ev.at && !Number.isNaN(Date.parse(ev.at)) ? new Date(ev.at).toISOString() : nowIso;
+    const zaloName = String(ev.zaloName || '').slice(0, 80);
+    const date = vnToday(new Date(at));
+
+    if (ev.type === 'rejected') {
+      const why = ev.reason === 'sender_bound_to_other'
+        ? `Zalo "${zaloName}" (đã gắn với ${ev.otherDriverName || 'tài xế khác'}) dùng mã của ${driver.name}`
+        : `Zalo "${zaloName}" dùng mã của ${driver.name} nhưng không phải Zalo đã gắn`;
+      const e: AttendanceEvent = {
+        id: `rej_${id}`, driverId: driver.id, driverCode: driver.code || '', driverName: driver.name, date,
+        eventType: 'checkin_rejected', occurredAt: at, recordedBy: 'bot', actor: zaloName || 'Zalo lạ',
+        note: `${why}. Tin: "${String(ev.message || '').slice(0, 120)}"${ev.groupName ? ' · ' + String(ev.groupName).slice(0, 60) : ''}`,
+      };
+      await db.collection(COL.events).doc(e.id).set({ ...e, zaloUserId: uid });
+      out.push({ id, result: 'logged' }); continue;
+    }
+
+    const ref = db.collection(COL.drivers).doc(driver.id);
+    const res = await db.runTransaction(async tx => {
+      const snap = await tx.get(ref);
+      const cur = (snap.data() || {}) as Driver;
+      if (cur.zaloUserId) {
+        if (cur.zaloUserId === uid) return { result: 'already' as const };
+        return { result: 'conflict' as const, boundTo: cur.zaloUserId };
+      }
+      const other = await tx.get(db.collection(COL.drivers).where('zaloUserId', '==', uid).limit(1));
+      if (!other.empty && other.docs[0].id !== driver.id) {
+        return { result: 'conflict' as const, boundTo: uid, boundDriverName: String(other.docs[0].get('name') || '') };
+      }
+      tx.set(ref, { zaloUserId: uid, zaloBoundName: zaloName, zaloBoundAt: at }, { merge: true });
+      const e: AttendanceEvent = {
+        id: `zbind_${id}`, driverId: driver.id, driverCode: driver.code || '', driverName: driver.name, date,
+        eventType: 'zalo_bound', occurredAt: at, recordedBy: 'bot', actor: zaloName || 'Zalo',
+        note: `Đã gắn Zalo "${zaloName}" cho tài xế ${driver.name} lần đầu. Sai người thì Quản trị gỡ gắn trong hồ sơ tài xế.`,
+      };
+      tx.set(db.collection(COL.events).doc(e.id), e);
+      return { result: 'bound' as const };
+    });
+    out.push({ id, ...res });
+  }
+  return out;
+}
+
+/** Quản trị gỡ gắn Zalo (tài xế đổi điện thoại / gắn nhầm). Lần điểm danh tiếp theo sẽ gắn lại. */
+export async function unbindZalo(db: Firestore, who: { uid: string; name: string; role: Role }, driverId: string, now = new Date()) {
+  if (!driverId) throw new HttpError(400, 'driver_required');
+  const ref = db.collection(COL.drivers).doc(String(driverId));
+  const nowIso = now.toISOString();
+  const d = await db.runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new HttpError(404, 'not_found', 'Không tìm thấy tài xế.');
+    const cur = snap.data() as Driver;
+    tx.set(ref, { zaloUserId: '', zaloBoundName: '', zaloBoundAt: '', zaloUnboundAt: nowIso, zaloUnboundBy: who.name, updatedAt: nowIso }, { merge: true });
+    const e: AttendanceEvent = {
+      id: `zunbind_${snap.id}_${now.getTime()}`, driverId: snap.id, driverCode: cur.code || '', driverName: cur.name, date: vnToday(now),
+      eventType: 'zalo_unbound', occurredAt: nowIso, recordedBy: 'dispatcher', actor: who.name,
+      note: `Gỡ gắn Zalo "${cur.zaloBoundName || cur.zaloUserId || ''}". Lần điểm danh tiếp theo sẽ gắn Zalo mới.`,
+    };
+    tx.set(db.collection(COL.events).doc(e.id), e);
+    const a = db.collection(COL.audit).doc();
+    tx.set(a, {
+      id: a.id, timestamp: nowIso, username: who.uid, displayName: who.name, role: who.role,
+      actionType: 'DRIVER_UPDATE', actionLabel: 'Gỡ gắn Zalo', description: `${who.name} gỡ gắn Zalo "${cur.zaloBoundName || ''}" khỏi tài xế ${cur.name}`, targetName: cur.name,
+    });
+    return cur;
+  });
+  return { ok: true, driverId: ref.id, name: d.name };
 }
 
 /** Thay đổi do quản lý làm trên web (khoá/mở khoá, đổi trạng thái) để bot áp dụng lại. */

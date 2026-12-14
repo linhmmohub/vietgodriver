@@ -67,7 +67,7 @@ export default function Drivers() {
                       <td className="px-4 py-2.5 num text-slate-500">{d.code}</td>
                       <td className="px-3 font-medium text-slate-900">{d.name}</td>
                       <td className="px-3 num">{d.phone}</td>
-                      <td className="px-3 num font-medium">{attendanceCode(d)}</td>
+                      <td className="px-3 num font-medium">{attendanceCode(d)}{d.zaloUserId && <span title={`Đã gắn Zalo: ${d.zaloBoundName || ''}`} className="ml-1 text-emerald-600 text-xs">● gắn</span>}</td>
                       <td className="px-3 hidden md:table-cell">{d.licensePlate || '–'}</td>
                       <td className="px-3 hidden md:table-cell num">{debt > 0 ? <span className="text-rose-600">Nợ {money(debt)}</span> : money(d.uniformFeePaid)}</td>
                       <td className="px-3">{g === 'active' ? <Tag tone="emerald">{d.workingType === 'parttime' ? 'Bán thời gian' : 'Toàn thời gian'}</Tag> : g === 'pending' ? <Tag tone="amber">Chờ duyệt</Tag> : g === 'revoked' ? <Tag tone="rose">Thu hồi</Tag> : <Tag>Đã nghỉ{(d as any).resignedAt ? ' ' + dateVN(String((d as any).resignedAt).slice(0, 10)) : ''}</Tag>}</td>
@@ -170,6 +170,7 @@ function DriverModal({ driver, all, onClose }: { driver: Driver | null; all: Dri
             <div className="self-end rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">Bấm “Gửi duyệt”: thay đổi chỉ có hiệu lực sau khi Quản trị duyệt.</div>
           )}
           <Field label="Tên Zalo (nếu khác tên thật)"><Input value={f.zaloName || ''} onChange={e => set('zaloName', e.target.value)} /></Field>
+          {driver && <ZaloBinding driver={driver} isAdmin={isAdmin} onDone={onClose} />}
           {resigned && <div className="sm:col-span-2 rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-600">Đã nghỉ việc{(driver as any).resignedAt ? ' từ ' + dateVN(String((driver as any).resignedAt).slice(0, 10)) : ''}{(driver as any).resignedReason ? ': ' + (driver as any).resignedReason : ''}. Không hiện trong điểm danh và bot Zalo.</div>}
           <div className="sm:col-span-2"><Field label="Ghi chú"><Input value={f.generalNote || ''} onChange={e => set('generalNote', e.target.value)} /></Field></div>
         </div>
@@ -201,6 +202,32 @@ function DriverModal({ driver, all, onClose }: { driver: Driver | null; all: Dri
       )}
       {tab === 'history' && driver && <History driverId={driver.id} />}
     </Modal>
+  );
+}
+
+/** Zalo đã gắn: chỉ tài khoản này được điểm danh bằng mã của tài xế (chống điểm danh hộ). */
+function ZaloBinding({ driver, isAdmin, onDone }: { driver: Driver; isAdmin: boolean; onDone(): void }) {
+  const { api } = useSession();
+  const [busy, setBusy] = useState(false);
+  const bound = !!driver.zaloUserId;
+  async function unbind() {
+    if (!confirm(`Gỡ gắn Zalo "${driver.zaloBoundName || driver.zaloUserId}" khỏi ${driver.name}?\nLần điểm danh tiếp theo bằng mã ${attendanceCode(driver)} sẽ gắn Zalo của người nhắn.`)) return;
+    setBusy(true);
+    try { await api('/api/v2/driver-requests', { action: 'unbindZalo', driverId: driver.id }); onDone(); }
+    catch (e: any) { alert(e.message); } finally { setBusy(false); }
+  }
+  return (
+    <div className={`sm:col-span-2 rounded-lg px-3 py-2 text-sm flex flex-wrap items-center gap-2 ${bound ? 'bg-emerald-50 text-emerald-900' : 'bg-slate-100 text-slate-600'}`}>
+      <div className="flex-1 min-w-48">
+        {bound ? (
+          <>Zalo đã gắn: <b className="font-medium">{driver.zaloBoundName || 'Không rõ tên'}</b> <span className="text-xs text-emerald-700 num">· ID {driver.zaloUserId}{driver.zaloBoundAt ? ` · từ ${dateVN(String(driver.zaloBoundAt).slice(0, 10))} ${timeVN(String(driver.zaloBoundAt))}` : ''}</span>
+            <div className="text-xs text-emerald-700">Chỉ Zalo này được điểm danh bằng mã {attendanceCode(driver)}. Người khác dùng mã sẽ bị chặn.</div></>
+        ) : (
+          <>Chưa gắn Zalo. Lần đầu tài xế nhắn “online{attendanceCode(driver)}”, bot gắn Zalo của người nhắn vào hồ sơ này.</>
+        )}
+      </div>
+      {bound && isAdmin && <Btn variant="outline" className="!text-rose-600" disabled={busy} onClick={unbind}>{busy ? 'Đang gỡ…' : 'Gỡ gắn Zalo'}</Btn>}
+    </div>
   );
 }
 

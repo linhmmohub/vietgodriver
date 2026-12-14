@@ -12,6 +12,7 @@ export type Who = { uid: string; role: Role; name: string };
 const PROTECTED = new Set([
   'id', 'approvalStatus', 'approvedBy', 'approvedAt', 'rejectionReason', 'updatedAt', 'updatedBy',
   'resignedAt', 'resignedReason', 'previousWorkingType', 'rehiredAt',
+  'zaloUserId', 'zaloBoundName', 'zaloBoundAt', 'zaloUnboundAt', 'zaloUnboundBy',
 ]);
 
 function clean(input: Record<string, unknown>) {
