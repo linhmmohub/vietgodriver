@@ -1,0 +1,10 @@
+firebase-key.json
+*.key.json
+.env
+.env.*
+!.env.example
+sao-luu
+node_modules
+test
+scripts
+bot

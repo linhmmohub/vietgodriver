@@ -1,0 +1,9 @@
+import { adminDb } from '../../_lib/admin.js';
+import { activeDriversForBot } from '../../_lib/core.js';
+import { handler, requireBotKey } from '../../_lib/http.js';
+
+export default handler(['GET'], async req => {
+  requireBotKey(req, 'BOT_API_KEY');
+  const data = await activeDriversForBot(adminDb());
+  return { data, count: data.length };
+});
