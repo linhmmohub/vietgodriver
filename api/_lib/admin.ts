@@ -24,7 +24,11 @@ function getApp(): App {
     (existsSync('firebase-key.json') ? readFileSync('firebase-key.json', 'utf8') : '');
   if (!raw) throw new Error('Thiếu FIREBASE_SERVICE_ACCOUNT_JSON trong biến môi trường.');
   let sa: { project_id?: string; client_email?: string; private_key?: string };
-  try { sa = JSON.parse(raw); } catch { throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON không phải JSON hợp lệ.'); }
+  // Dán từ Notepad/trình duyệt có thể dính BOM, dấu cách không ngắt (NBSP) hoặc xuống dòng kiểu Windows.
+  const cleaned = raw.replace(/^\uFEFF/, '').replace(/[\u00A0\u2007\u202F\u200B]/g, ' ').replace(/\r\n?/g, '\n').trim();
+  try { sa = JSON.parse(cleaned); } catch { throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON không phải JSON hợp lệ (dán lại nguyên nội dung file khoá).'); }
+  if (sa.private_key) sa.private_key = sa.private_key.replace(/\\n/g, '\n');
+  if (!sa.client_email || !sa.private_key) throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON thiếu client_email hoặc private_key.');
   app = initializeApp({
     credential: cert({ projectId: sa.project_id || projectId, clientEmail: sa.client_email, privateKey: sa.private_key }),
     projectId: sa.project_id || projectId,
