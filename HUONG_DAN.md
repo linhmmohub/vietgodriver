@@ -37,3 +37,4 @@ Lưu ý: biến FIREBASE_SERVICE_ACCOUNT_JSON phải được bật cho cả Pro
 - `npm run dev` (web, cổng 5173) + `node --import tsx scripts/dev-api.ts` (API, cổng 3001) với Firebase Emulator.
 - Kiểm thử: `npx firebase emulators:exec --only firestore,auth --project demo-vietgo "npm test"`.
 - `shared/model.ts`: mô hình dữ liệu dùng chung. `api/_lib/core.ts`: nghiệp vụ API.
+Sau khi thêm hoặc sửa biến môi trường trên Vercel, phải build lại thì mới có hiệu lực.
