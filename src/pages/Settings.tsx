@@ -57,7 +57,7 @@ function PasswordCard() {
   );
 }
 
-type U = { id: string; username: string; displayName: string; role: 'admin' | 'manager'; isActive: boolean; lastLogin?: string };
+type U = { id: string; username: string; displayName: string; role: 'admin' | 'manager'; isActive: boolean; lastLogin?: string; legacy?: boolean };
 
 function UsersCard() {
   const { api } = useSession();
@@ -79,11 +79,12 @@ function UsersCard() {
       {!edit && <div className="px-4 pt-3"><ErrorBox error={err} /></div>}
       <table className="w-full text-sm">
         <tbody className="divide-y divide-slate-100">{users.map(u => (
-          <tr key={u.id} className="hover:bg-slate-50 cursor-pointer" onClick={() => setEdit(u)}>
+          <tr key={u.id} className={u.legacy ? '' : 'hover:bg-slate-50 cursor-pointer'} onClick={() => { if (!u.legacy) setEdit(u); }}
+            title={u.legacy ? 'Tài khoản từ web cũ. Người này đăng nhập web mới bằng mật khẩu cũ một lần là tài khoản được chuyển sang và sửa được.' : undefined}>
             <td className="px-4 py-2.5 font-medium">{u.displayName}<div className="text-xs text-slate-500">{u.username}</div></td>
             <td className="px-3">{u.role === 'admin' ? <Tag tone="amber">Quản trị</Tag> : <Tag>Quản lý</Tag>}</td>
-            <td className="px-3">{u.isActive ? <Tag tone="emerald">Hoạt động</Tag> : <Tag tone="rose">Đã khoá</Tag>}</td>
-            <td className="px-3 text-xs text-slate-500 hidden sm:table-cell">{u.lastLogin ? 'Đăng nhập ' + dateVN(u.lastLogin.slice(0, 10)) : 'Chưa đăng nhập'}</td>
+            <td className="px-3">{u.legacy ? <Tag tone="amber">Chưa đăng nhập web mới</Tag> : u.isActive ? <Tag tone="emerald">Hoạt động</Tag> : <Tag tone="rose">Đã khoá</Tag>}</td>
+            <td className="px-3 text-xs text-slate-500 hidden sm:table-cell">{u.legacy ? 'Tài khoản web cũ' : u.lastLogin ? 'Đăng nhập ' + dateVN(u.lastLogin.slice(0, 10)) : 'Chưa đăng nhập'}</td>
           </tr>
         ))}</tbody>
       </table>

@@ -166,11 +166,25 @@ export async function changePassword(db: Firestore, uid: string, oldPw: string, 
 }
 
 export async function listUsers(db: Firestore) {
-  const snap = await db.collection(COL.users).get();
-  return snap.docs.map(d => {
+  const [snap, legacySnap] = await Promise.all([db.collection(COL.users).get(), db.collection(COL.legacyUsers).get()]);
+  const users: Record<string, unknown>[] = snap.docs.map(d => {
     const { passwordHash: _omit, ...rest } = d.data() as OpsUser;
     return { ...rest, id: d.id };
   });
+  // Tài khoản cũ (system_users) chỉ được chuyển sang ops_users ở lần đăng nhập đầu tiên.
+  // Vẫn liệt kê để quản trị thấy đủ, đánh dấu legacy và không trả về bất kỳ trường mật khẩu nào.
+  const known = new Set(snap.docs.flatMap(d => [d.id, normUser((d.data() as OpsUser).username)]));
+  for (const d of legacySnap.docs) {
+    const L = d.data() as any;
+    const username = normUser(L.username);
+    if (!username || known.has(d.id) || known.has(username)) continue;
+    users.push({
+      id: d.id, username, displayName: L.displayName || username,
+      role: L.role === 'super_admin' ? 'admin' : 'manager',
+      isActive: L.isActive !== false, lastLogin: L.lastLogin, legacy: true,
+    });
+  }
+  return users;
 }
 
 export async function upsertUser(db: Firestore, body: any, now = new Date()) {
