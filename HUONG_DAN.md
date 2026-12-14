@@ -38,3 +38,4 @@ Lưu ý: biến FIREBASE_SERVICE_ACCOUNT_JSON phải được bật cho cả Pro
 - Kiểm thử: `npx firebase emulators:exec --only firestore,auth --project demo-vietgo "npm test"`.
 - `shared/model.ts`: mô hình dữ liệu dùng chung. `api/_lib/core.ts`: nghiệp vụ API.
 Sau khi thêm hoặc sửa biến môi trường trên Vercel, phải build lại thì mới có hiệu lực.
+14/12/2026: đã bật BOT_API_KEY trên Vercel để bot Zalo đồng bộ qua /api/v2/bot.
