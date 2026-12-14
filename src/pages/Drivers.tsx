@@ -91,7 +91,8 @@ const blank = (code: string): Partial<Driver> => ({
 });
 
 function DriverModal({ driver, all, onClose }: { driver: Driver | null; all: Driver[]; onClose(): void }) {
-  const { me } = useSession();
+  const { me, api } = useSession();
+  const isAdmin = me!.role === 'admin';
   const [tab, setTab] = useState<'profile' | 'uniform' | 'history'>('profile');
   const [f, setF] = useState<Partial<Driver>>(() => driver ? { ...driver } : blank(nextDriverCode(all)));
   const [err, setErr] = useState<string | null>(null);
@@ -110,7 +111,14 @@ function DriverModal({ driver, all, onClose }: { driver: Driver | null; all: Dri
     setBusy(true);
     try {
       const { id: _i, ...rest } = f as Driver;
-      await saveDriver(me!, { ...rest, id: driver?.id, name: f.name!.trim(), hasShirt: (f.shirtQuantity || 0) > 0, hasHelmet: (f.helmetQuantity || 0) > 0, hasDeliveryBox: (f.boxQuantity || 0) > 0 }, !driver);
+      const data = { ...rest, id: driver?.id, name: f.name!.trim(), hasShirt: (f.shirtQuantity || 0) > 0, hasHelmet: (f.helmetQuantity || 0) > 0, hasDeliveryBox: (f.boxQuantity || 0) > 0 };
+      if (isAdmin) {
+        await saveDriver(me!, data, !driver);
+      } else {
+        // Quản lý: gửi yêu cầu, hồ sơ thật chưa đổi cho tới khi Quản trị duyệt (giống web cũ).
+        await api('/api/v2/driver-requests', { action: 'submit', isNew: !driver, driver: data });
+        alert('Đã gửi yêu cầu lên Quản trị duyệt. Hồ sơ hiện tại chưa thay đổi.');
+      }
       onClose();
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   }
@@ -131,8 +139,8 @@ function DriverModal({ driver, all, onClose }: { driver: Driver | null; all: Dri
   return (
     <Modal wide title={driver ? `${driver.code} · ${driver.name}` : 'Thêm tài xế'} onClose={onClose}
       footer={<>
-        {driver && <Btn variant="outline" className={`mr-auto ${resigned ? '' : '!text-rose-600'}`} onClick={toggleResign}>{resigned ? 'Cho đi làm lại' : 'Cho nghỉ việc'}</Btn>}
-        <Btn variant="ghost" onClick={onClose}>Đóng</Btn><Btn onClick={save} disabled={busy}>{busy ? 'Đang lưu…' : 'Lưu'}</Btn>
+        {driver && isAdmin && <Btn variant="outline" className={`mr-auto ${resigned ? '' : '!text-rose-600'}`} onClick={toggleResign}>{resigned ? 'Cho đi làm lại' : 'Cho nghỉ việc'}</Btn>}
+        <Btn variant="ghost" onClick={onClose}>Đóng</Btn><Btn onClick={save} disabled={busy}>{busy ? 'Đang lưu…' : isAdmin ? 'Lưu' : 'Gửi duyệt'}</Btn>
       </>}>
       <div className="flex gap-1 mb-4 border-b border-slate-200 -mt-1">
         {([['profile', 'Hồ sơ'], ['uniform', 'Đồng phục & cọc'], ...(driver ? [['history', 'Lịch sử điểm danh']] : [])] as [typeof tab, string][]).map(([t, l]) => (
@@ -149,14 +157,18 @@ function DriverModal({ driver, all, onClose }: { driver: Driver | null; all: Dri
           <Field label="Ngày vào làm"><Input type="date" value={f.joinDate || ''} onChange={e => set('joinDate', e.target.value)} /></Field>
           <Field label="Hình thức">
             <Select value={f.workingType || 'fulltime'} onChange={e => set('workingType', e.target.value)}>
-              <option value="fulltime">Toàn thời gian</option><option value="parttime">Bán thời gian</option><option value="resigned">Đã nghỉ việc</option>
+              <option value="fulltime">Toàn thời gian</option><option value="parttime">Bán thời gian</option>{isAdmin && <option value="resigned">Đã nghỉ việc</option>}
             </Select>
           </Field>
-          <Field label="Duyệt hồ sơ">
-            <Select value={f.approvalStatus || 'approved'} onChange={e => set('approvalStatus', e.target.value)}>
-              <option value="approved">Chính thức</option><option value="pending">Chờ duyệt</option><option value="rejected">Từ chối</option>
-            </Select>
-          </Field>
+          {isAdmin ? (
+            <Field label="Duyệt hồ sơ">
+              <Select value={f.approvalStatus || 'approved'} onChange={e => set('approvalStatus', e.target.value)}>
+                <option value="approved">Chính thức</option><option value="pending">Chờ duyệt</option><option value="rejected">Từ chối</option>
+              </Select>
+            </Field>
+          ) : (
+            <div className="self-end rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">Bấm “Gửi duyệt”: thay đổi chỉ có hiệu lực sau khi Quản trị duyệt.</div>
+          )}
           <Field label="Tên Zalo (nếu khác tên thật)"><Input value={f.zaloName || ''} onChange={e => set('zaloName', e.target.value)} /></Field>
           {resigned && <div className="sm:col-span-2 rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-600">Đã nghỉ việc{(driver as any).resignedAt ? ' từ ' + dateVN(String((driver as any).resignedAt).slice(0, 10)) : ''}{(driver as any).resignedReason ? ': ' + (driver as any).resignedReason : ''}. Không hiện trong điểm danh và bot Zalo.</div>}
           <div className="sm:col-span-2"><Field label="Ghi chú"><Input value={f.generalNote || ''} onChange={e => set('generalNote', e.target.value)} /></Field></div>

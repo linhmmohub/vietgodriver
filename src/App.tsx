@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { LayoutDashboard, Users, CalendarCheck, Shirt, Wallet, Settings as Cog, LogOut, Bot } from 'lucide-react';
+import { LayoutDashboard, Users, CalendarCheck, Shirt, Wallet, Settings as Cog, LogOut, Bot, ClipboardCheck } from 'lucide-react';
 import { SessionProvider, useSession } from './lib/session';
 import { useBotStatus } from './lib/data';
 import { Btn, Field, Input, Card, ErrorBox } from './components/ui';
@@ -9,11 +9,13 @@ import AttendancePage from './pages/Attendance';
 import Uniform from './pages/Uniform';
 import Expenses from './pages/Expenses';
 import SettingsPage from './pages/Settings';
+import Approvals, { usePendingCount } from './pages/Approvals';
 
 const PAGES = [
   { id: 'tong-quan', label: 'Hôm nay', icon: LayoutDashboard, el: Dashboard },
   { id: 'diem-danh', label: 'Điểm danh', icon: CalendarCheck, el: AttendancePage },
   { id: 'tai-xe', label: 'Tài xế', icon: Users, el: Drivers },
+  { id: 'cho-duyet', label: 'Chờ duyệt', icon: ClipboardCheck, el: Approvals },
   { id: 'dong-phuc', label: 'Đồng phục & cọc', icon: Shirt, el: Uniform },
   { id: 'thu-chi', label: 'Thu chi', icon: Wallet, el: Expenses },
   { id: 'cai-dat', label: 'Cài đặt', icon: Cog, el: SettingsPage },
@@ -43,6 +45,10 @@ function Shell() {
   const hash = useHash();
   const page = PAGES.find(p => hash.startsWith(p.id)) || PAGES[0];
   const Page = page.el;
+  const pendingCount = usePendingCount();
+  const badge = (id: string, small = false) => id === 'cho-duyet' && pendingCount > 0
+    ? <span className={`${small ? 'absolute -top-1 right-1/4 min-w-4 h-4 text-[10px]' : 'ml-auto min-w-5 h-5 text-xs'} px-1 rounded-full bg-rose-500 text-white grid place-items-center num`}>{pendingCount}</span>
+    : null;
   return (
     <div className="min-h-full lg:flex">
       <aside className="hidden lg:flex lg:w-60 lg:flex-col lg:fixed lg:inset-y-0 bg-white border-r border-slate-200">
@@ -53,7 +59,7 @@ function Shell() {
         <nav className="flex-1 px-3 space-y-0.5">
           {PAGES.map(p => (
             <a key={p.id} href={'#' + p.id} className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium ${page.id === p.id ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
-              <p.icon size={18} />{p.label}
+              <p.icon size={18} />{p.label}{badge(p.id)}
             </a>
           ))}
         </nav>
@@ -75,10 +81,10 @@ function Shell() {
           <Page />
         </div>
       </main>
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 grid grid-cols-6">
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 grid grid-cols-7">
         {PAGES.map(p => (
-          <a key={p.id} href={'#' + p.id} className={`flex flex-col items-center gap-0.5 py-2 text-[10px] ${page.id === p.id ? 'text-amber-600' : 'text-slate-500'}`}>
-            <p.icon size={20} />{p.label.split(' ')[0]}
+          <a key={p.id} href={'#' + p.id} className={`relative flex flex-col items-center gap-0.5 py-2 text-[10px] ${page.id === p.id ? 'text-amber-600' : 'text-slate-500'}`}>
+            <p.icon size={20} />{p.label.split(' ')[0]}{badge(p.id, true)}
           </a>
         ))}
       </nav>
