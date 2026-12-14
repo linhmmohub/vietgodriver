@@ -5,6 +5,6 @@ firebase-key.json
 !.env.example
 sao-luu
 node_modules
-test
-scripts
-bot
+/test
+/scripts
+/bot
