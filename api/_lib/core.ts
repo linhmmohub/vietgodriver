@@ -123,7 +123,9 @@ export async function applyZaloEvents(db: Firestore, events: ZaloEvent[], now = 
     const date = vnToday(new Date(at));
 
     if (ev.type === 'rejected') {
-      const why = ev.reason === 'sender_bound_to_other'
+      const why = ev.reason === 'duplicate_code'
+        ? `Mã điểm danh trùng nhiều tài xế (${ev.otherDriverName || ''}), chưa gắn được Zalo "${zaloName}". Quản trị kiểm tra lại số điện thoại`
+        : ev.reason === 'sender_bound_to_other'
         ? `Zalo "${zaloName}" (đã gắn với ${ev.otherDriverName || 'tài xế khác'}) dùng mã của ${driver.name}`
         : `Zalo "${zaloName}" dùng mã của ${driver.name} nhưng không phải Zalo đã gắn`;
       const e: AttendanceEvent = {
