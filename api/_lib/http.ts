@@ -1,0 +1,85 @@
+import { timingSafeEqual, scryptSync, randomBytes } from 'node:crypto';
+import { adminAuth } from './admin.js';
+import type { Role } from '../../shared/model.js';
+
+export type Req = {
+  method?: string;
+  headers: Record<string, string | string[] | undefined>;
+  query?: Record<string, string | string[] | undefined>;
+  body?: any;
+};
+export type Res = {
+  status(code: number): Res;
+  json(body: unknown): void;
+  setHeader(name: string, value: string): void;
+  end(): void;
+};
+
+export class HttpError extends Error {
+  constructor(public status: number, public code: string, message?: string) { super(message || code); }
+}
+
+const header = (req: Req, name: string) => {
+  const v = req.headers[name.toLowerCase()];
+  return Array.isArray(v) ? v[0] : v || '';
+};
+
+export const q = (req: Req, name: string) => {
+  const v = req.query?.[name];
+  return (Array.isArray(v) ? v[0] : v) || '';
+};
+
+function safeEqual(a: string, b: string) {
+  const A = Buffer.from(a); const B = Buffer.from(b);
+  return A.length === B.length && timingSafeEqual(A, B);
+}
+
+/** Khoá dành cho bot Zalo (Authorization: Bearer ... hoặc X-API-Key). */
+export function requireBotKey(req: Req, ...envNames: string[]) {
+  const token = (header(req, 'authorization') || header(req, 'x-api-key')).replace(/^Bearer\s+/i, '').trim();
+  const keys = envNames.map(n => process.env[n]?.trim()).filter((k): k is string => !!k && k.length >= 24);
+  if (!keys.length) throw new HttpError(503, 'api_key_not_configured', `Chưa đặt ${envNames.join(' / ')} trên máy chủ.`);
+  if (!token || !keys.some(k => safeEqual(token, k))) throw new HttpError(401, 'unauthorized');
+}
+
+/** Người dùng web: kiểm tra phiên đăng nhập Firebase và quyền. */
+export async function requireUser(req: Req, roles: Role[] = ['admin', 'manager']) {
+  const token = header(req, 'authorization').replace(/^Bearer\s+/i, '').trim();
+  if (!token) throw new HttpError(401, 'unauthorized');
+  let decoded;
+  try { decoded = await adminAuth().verifyIdToken(token); } catch { throw new HttpError(401, 'unauthorized'); }
+  const role = decoded.role as Role | undefined;
+  if (!role || !roles.includes(role)) throw new HttpError(403, 'forbidden');
+  return { uid: decoded.uid, role, name: (decoded.displayName as string) || decoded.uid };
+}
+
+export function hashPassword(pw: string) {
+  const salt = randomBytes(16).toString('hex');
+  return `scrypt$${salt}$${scryptSync(pw, salt, 64).toString('hex')}`;
+}
+export function verifyPassword(pw: string, stored: string) {
+  const [kind, salt, hash] = (stored || '').split('$');
+  if (kind !== 'scrypt' || !salt || !hash) return false;
+  return safeEqual(scryptSync(pw, salt, 64).toString('hex'), hash);
+}
+
+/** Bọc handler: CORS chặt, JSON, lỗi gọn. */
+export function handler(methods: string[], fn: (req: Req, res: Res) => Promise<unknown>) {
+  return async (req: Req, res: Res) => {
+    const origin = process.env.WEB_ORIGIN || '';
+    if (origin) res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, X-API-Key, Content-Type');
+    res.setHeader('Access-Control-Allow-Methods', [...methods, 'OPTIONS'].join(', '));
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method === 'OPTIONS') { res.status(204).end(); return; }
+    if (!methods.includes(req.method || 'GET')) { res.status(405).json({ error: 'method_not_allowed' }); return; }
+    try {
+      const out = await fn(req, res);
+      if (out !== undefined) res.status(200).json(out);
+    } catch (e: any) {
+      if (e instanceof HttpError) { res.status(e.status).json({ error: e.code, message: e.message }); return; }
+      console.error('[api]', e);
+      res.status(500).json({ error: 'server_error', message: e?.message || 'Lỗi máy chủ' });
+    }
+  };
+}

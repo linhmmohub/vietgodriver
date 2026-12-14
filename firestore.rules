@@ -1,9 +1,46 @@
 rules_version = '2';
+// Chỉ người đã đăng nhập web VietGo Ops (có quyền admin/manager) mới đọc/ghi được.
+// Bot Zalo ghi qua API máy chủ (tài khoản dịch vụ), không đi qua các luật này.
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Cho phép ứng dụng đọc và ghi để đồng bộ dữ liệu tài xế, sổ chi tiêu, tài khoản và nhật ký
+    function role() { return request.auth != null ? request.auth.token.role : null; }
+    function staff() { return role() in ['admin', 'manager']; }
+    function admin() { return role() == 'admin'; }
+
+    match /drivers/{id} {
+      allow read, create, update: if staff();
+      allow delete: if admin();
+    }
+    match /driver_attendance/{id} {
+      allow read, create, update: if staff();
+      allow delete: if admin();
+    }
+    match /driver_attendance_events/{id} {
+      allow read, create: if staff();
+    }
+    match /expenses/{id} {
+      allow read, create, update: if staff();
+      allow delete: if admin();
+    }
+    match /audit_logs/{id} {
+      allow read: if admin();
+      allow create: if staff();
+    }
+    match /bot_status/{id} {
+      allow read: if staff();
+    }
+    match /driver_change_requests/{id} {
+      allow read: if staff();
+    }
+    // Mật khẩu, phiếu nhận tin bot, lịch sử chat: chỉ máy chủ được đụng.
+    match /ops_users/{id} { allow read, write: if false; }
+    match /system_users/{id} { allow read, write: if false; }
+    match /bot_receipts/{id} { allow read, write: if false; }
+    match /zalo_receipts/{id} { allow read, write: if false; }
+    match /zalo_conversations/{id} { allow read, write: if false; }
+    // Dữ liệu cũ khác (danh mục, cài đặt, vị trí...): chỉ admin.
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if admin();
     }
   }
 }

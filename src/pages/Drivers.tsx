@@ -1,0 +1,203 @@
+import { useMemo, useState } from 'react';
+import { Plus, Search, AlertTriangle } from 'lucide-react';
+import { useDrivers, useDriverAttendance, saveDriver, deleteDriver, nextDriverCode } from '../lib/data';
+import { useSession } from '../lib/session';
+import { Card, PageHeader, Btn, Input, Select, Field, Modal, Tag, Empty, money, dateVN, timeVN, StatusPill, ErrorBox } from '../components/ui';
+import { isActiveDriver, isResigned, attendanceCode, digits, type Driver } from '../../shared/model';
+
+type Group = 'active' | 'pending' | 'resigned' | 'revoked' | 'all';
+const groupOf = (d: Driver): Group =>
+  d.isRevoked ? 'revoked' : isResigned(d) ? 'resigned' : d.approvalStatus === 'pending' ? 'pending' : isActiveDriver(d) ? 'active' : 'all';
+
+export default function Drivers() {
+  const drivers = useDrivers();
+  const [group, setGroup] = useState<Group>('active');
+  const [search, setSearch] = useState('');
+  const [editing, setEditing] = useState<Driver | 'new' | null>(null);
+
+  const dupTails = useMemo(() => {
+    const m = new Map<string, Driver[]>();
+    drivers.rows.filter(isActiveDriver).forEach(d => { const t = attendanceCode(d); if (t) m.set(t, [...(m.get(t) || []), d]); });
+    return [...m.entries()].filter(([, v]) => v.length > 1);
+  }, [drivers.rows]);
+
+  const list = useMemo(() => {
+    const s = search.trim().toLowerCase();
+    return drivers.rows
+      .filter(d => group === 'all' || groupOf(d) === group)
+      .filter(d => !s || `${d.name} ${d.phone} ${d.code} ${d.licensePlate}`.toLowerCase().includes(s))
+      .sort((a, b) => String(a.code).localeCompare(String(b.code), 'vi', { numeric: true }));
+  }, [drivers.rows, group, search]);
+
+  const count = (g: Group) => g === 'all' ? drivers.rows.length : drivers.rows.filter(d => groupOf(d) === g).length;
+
+  return (
+    <>
+      <PageHeader title="Tài xế" sub="Hồ sơ, mã điểm danh Zalo (4 số đuôi SĐT), biển số." actions={<Btn onClick={() => setEditing('new')}><Plus size={16} />Thêm tài xế</Btn>} />
+      {dupTails.length > 0 && (
+        <div className="mb-4 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-800 flex gap-2">
+          <AlertTriangle size={16} className="shrink-0 mt-0.5" />
+          <div>Trùng mã điểm danh: {dupTails.map(([t, v]) => `${t} (${v.map(d => d.name).join(', ')})`).join('; ')}. Bot không phân biệt được các tài xế này khi họ nhắn “online{dupTails[0][0]}”.</div>
+        </div>
+      )}
+      <Card className="p-3 mb-3 flex flex-wrap gap-2 items-center">
+        <div className="relative flex-1 min-w-48">
+          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <Input placeholder="Tìm tên, SĐT, mã, biển số" value={search} onChange={e => setSearch(e.target.value)} className="pl-9" />
+        </div>
+        <div className="flex gap-1.5 overflow-x-auto">
+          {([['active', 'Đang hoạt động'], ['pending', 'Chờ duyệt'], ['resigned', 'Đã nghỉ'], ['revoked', 'Thu hồi'], ['all', 'Tất cả']] as [Group, string][]).map(([g, l]) => (
+            <button key={g} onClick={() => setGroup(g)} className={`whitespace-nowrap rounded-full px-3 py-1 text-sm ${group === g ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-600'}`}>{l} <span className="opacity-70 num">{count(g)}</span></button>
+          ))}
+        </div>
+      </Card>
+      <Card className="overflow-hidden">
+        {list.length === 0 ? <Empty>{drivers.ready ? 'Không có tài xế.' : 'Đang tải…'}</Empty> : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-slate-50 text-xs text-slate-500 text-left">
+                <tr><th className="px-4 py-2.5 font-medium">Mã</th><th className="px-3 font-medium">Họ tên</th><th className="px-3 font-medium">SĐT</th><th className="px-3 font-medium">Mã Zalo</th><th className="px-3 font-medium hidden md:table-cell">Biển số</th><th className="px-3 font-medium hidden md:table-cell">Cọc</th><th className="px-3 font-medium">Tình trạng</th></tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {list.map(d => {
+                  const debt = (d.uniformFeeRequired || 0) - (d.uniformFeePaid || 0);
+                  const g = groupOf(d);
+                  return (
+                    <tr key={d.id} className="hover:bg-slate-50 cursor-pointer" onClick={() => setEditing(d)}>
+                      <td className="px-4 py-2.5 num text-slate-500">{d.code}</td>
+                      <td className="px-3 font-medium text-slate-900">{d.name}</td>
+                      <td className="px-3 num">{d.phone}</td>
+                      <td className="px-3 num font-medium">{attendanceCode(d)}</td>
+                      <td className="px-3 hidden md:table-cell">{d.licensePlate || '–'}</td>
+                      <td className="px-3 hidden md:table-cell num">{debt > 0 ? <span className="text-rose-600">Nợ {money(debt)}</span> : money(d.uniformFeePaid)}</td>
+                      <td className="px-3">{g === 'active' ? <Tag tone="emerald">{d.workingType === 'parttime' ? 'Bán thời gian' : 'Toàn thời gian'}</Tag> : g === 'pending' ? <Tag tone="amber">Chờ duyệt</Tag> : g === 'revoked' ? <Tag tone="rose">Thu hồi</Tag> : <Tag>Đã nghỉ</Tag>}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+      {editing && <DriverModal driver={editing === 'new' ? null : editing} all={drivers.rows} onClose={() => setEditing(null)} />}
+    </>
+  );
+}
+
+const blank = (code: string): Partial<Driver> => ({
+  code, name: '', phone: '', licensePlate: '', joinDate: new Date().toISOString().slice(0, 10), workingType: 'fulltime', approvalStatus: 'approved',
+  hasShirt: false, shirtSize: 'L', shirtQuantity: 0, hasHelmet: false, helmetQuantity: 0, hasDeliveryBox: false, boxQuantity: 0,
+  uniformFeeRequired: 500000, uniformFeePaid: 0, isRevoked: false, refundAmount: 0, generalNote: '',
+});
+
+function DriverModal({ driver, all, onClose }: { driver: Driver | null; all: Driver[]; onClose(): void }) {
+  const { me } = useSession();
+  const [tab, setTab] = useState<'profile' | 'uniform' | 'history'>('profile');
+  const [f, setF] = useState<Partial<Driver>>(() => driver ? { ...driver } : blank(nextDriverCode(all)));
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const set = (k: keyof Driver, v: unknown) => setF(x => ({ ...x, [k]: v }));
+  const num = (k: keyof Driver) => (e: React.ChangeEvent<HTMLInputElement>) => set(k, Number(e.target.value.replace(/\D/g, '')) || 0);
+
+  async function save() {
+    setErr(null);
+    if (!f.name?.trim()) return setErr('Nhập họ tên.');
+    const phone = digits(f.phone);
+    if (phone.length < 9) return setErr('Số điện thoại chưa đúng.');
+    const clash = all.find(d => d.id !== driver?.id && isActiveDriver(d) && attendanceCode(d) === phone.slice(-4));
+    if (clash && !confirm(`Mã điểm danh ${phone.slice(-4)} trùng với ${clash.name}. Vẫn lưu?`)) return;
+    if (all.some(d => d.id !== driver?.id && d.code === f.code)) return setErr(`Mã ${f.code} đã có người dùng.`);
+    setBusy(true);
+    try {
+      const { id: _i, ...rest } = f as Driver;
+      await saveDriver(me!, { ...rest, id: driver?.id, name: f.name!.trim(), hasShirt: (f.shirtQuantity || 0) > 0, hasHelmet: (f.helmetQuantity || 0) > 0, hasDeliveryBox: (f.boxQuantity || 0) > 0 }, !driver);
+      onClose();
+    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+  }
+  async function remove() {
+    if (!driver || !confirm(`Xoá hẳn hồ sơ ${driver.name}? Không khôi phục được. Nên dùng "Đã nghỉ việc" thay vì xoá.`)) return;
+    await deleteDriver(me!, driver); onClose();
+  }
+
+  return (
+    <Modal wide title={driver ? `${driver.code} · ${driver.name}` : 'Thêm tài xế'} onClose={onClose}
+      footer={<>
+        {driver && me!.role === 'admin' && <Btn variant="ghost" className="mr-auto text-rose-600" onClick={remove}>Xoá hồ sơ</Btn>}
+        <Btn variant="ghost" onClick={onClose}>Đóng</Btn><Btn onClick={save} disabled={busy}>{busy ? 'Đang lưu…' : 'Lưu'}</Btn>
+      </>}>
+      <div className="flex gap-1 mb-4 border-b border-slate-200 -mt-1">
+        {([['profile', 'Hồ sơ'], ['uniform', 'Đồng phục & cọc'], ...(driver ? [['history', 'Lịch sử điểm danh']] : [])] as [typeof tab, string][]).map(([t, l]) => (
+          <button key={t} onClick={() => setTab(t)} className={`px-3 py-2 text-sm -mb-px border-b-2 ${tab === t ? 'border-amber-500 text-slate-900 font-medium' : 'border-transparent text-slate-500'}`}>{l}</button>
+        ))}
+      </div>
+      <ErrorBox error={err} />
+      {tab === 'profile' && (
+        <div className="grid sm:grid-cols-2 gap-3">
+          <Field label="Họ tên"><Input value={f.name || ''} onChange={e => set('name', e.target.value)} /></Field>
+          <Field label="Mã tài xế"><Input value={f.code || ''} onChange={e => set('code', e.target.value.toUpperCase())} /></Field>
+          <Field label="Số điện thoại" hint={`Mã điểm danh Zalo: ${digits(f.phone).slice(-4) || '----'}`}><Input inputMode="tel" value={f.phone || ''} onChange={e => set('phone', e.target.value)} /></Field>
+          <Field label="Biển số xe"><Input value={f.licensePlate || ''} onChange={e => set('licensePlate', e.target.value.toUpperCase())} /></Field>
+          <Field label="Ngày vào làm"><Input type="date" value={f.joinDate || ''} onChange={e => set('joinDate', e.target.value)} /></Field>
+          <Field label="Hình thức">
+            <Select value={f.workingType || 'fulltime'} onChange={e => set('workingType', e.target.value)}>
+              <option value="fulltime">Toàn thời gian</option><option value="parttime">Bán thời gian</option><option value="resigned">Đã nghỉ việc</option>
+            </Select>
+          </Field>
+          <Field label="Duyệt hồ sơ">
+            <Select value={f.approvalStatus || 'approved'} onChange={e => set('approvalStatus', e.target.value)}>
+              <option value="approved">Chính thức</option><option value="pending">Chờ duyệt</option><option value="rejected">Từ chối</option>
+            </Select>
+          </Field>
+          <Field label="Tên Zalo (nếu khác tên thật)"><Input value={f.zaloName || ''} onChange={e => set('zaloName', e.target.value)} /></Field>
+          <div className="sm:col-span-2"><Field label="Ghi chú"><Input value={f.generalNote || ''} onChange={e => set('generalNote', e.target.value)} /></Field></div>
+        </div>
+      )}
+      {tab === 'uniform' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <Field label="Số áo"><Input inputMode="numeric" value={f.shirtQuantity ?? 0} onChange={num('shirtQuantity')} /></Field>
+            <Field label="Size áo"><Select value={f.shirtSize || 'L'} onChange={e => set('shirtSize', e.target.value)}>{['S', 'M', 'L', 'XL', 'XXL', '3XL'].map(s => <option key={s}>{s}</option>)}</Select></Field>
+            <Field label="Số mũ"><Input inputMode="numeric" value={f.helmetQuantity ?? 0} onChange={num('helmetQuantity')} /></Field>
+            <Field label="Số thùng"><Input inputMode="numeric" value={f.boxQuantity ?? 0} onChange={num('boxQuantity')} /></Field>
+          </div>
+          <div className="grid sm:grid-cols-3 gap-3">
+            <Field label="Cọc phải thu (đ)"><Input inputMode="numeric" value={(f.uniformFeeRequired || 0).toLocaleString('vi-VN')} onChange={num('uniformFeeRequired')} /></Field>
+            <Field label="Cọc đã thu (đ)"><Input inputMode="numeric" value={(f.uniformFeePaid || 0).toLocaleString('vi-VN')} onChange={num('uniformFeePaid')} /></Field>
+            <Field label="Còn nợ"><div className={`py-2 text-sm font-medium num ${(f.uniformFeeRequired || 0) > (f.uniformFeePaid || 0) ? 'text-rose-600' : 'text-emerald-600'}`}>{money(Math.max(0, (f.uniformFeeRequired || 0) - (f.uniformFeePaid || 0)))}</div></Field>
+          </div>
+          <div className={`rounded-lg border p-3 space-y-3 ${f.isRevoked ? 'border-rose-200 bg-rose-50' : 'border-slate-200'}`}>
+            <label className="flex items-center justify-between text-sm font-medium">Thu hồi đồng phục (vi phạm / nghỉ việc)<input type="checkbox" className="h-5 w-5 accent-rose-600" checked={!!f.isRevoked} onChange={e => set('isRevoked', e.target.checked)} /></label>
+            {f.isRevoked && (
+              <div className="grid sm:grid-cols-3 gap-3">
+                <Field label="Ngày thu hồi"><Input type="date" value={f.revocationDate || ''} onChange={e => set('revocationDate', e.target.value)} /></Field>
+                <Field label="Hoàn lại (đ)"><Input inputMode="numeric" value={(f.refundAmount || 0).toLocaleString('vi-VN')} onChange={num('refundAmount')} /></Field>
+                <Field label="Lý do"><Input value={f.revocationReasonDetail || ''} onChange={e => set('revocationReasonDetail', e.target.value)} /></Field>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+      {tab === 'history' && driver && <History driverId={driver.id} />}
+    </Modal>
+  );
+}
+
+function History({ driverId }: { driverId: string }) {
+  const { rows, ready } = useDriverAttendance(driverId);
+  const list = [...rows].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 60);
+  const worked = rows.filter(r => r.status === 'on_duty' || r.status === 'off_duty').length;
+  const late = rows.filter(r => r.late).length;
+  if (!ready) return <Empty>Đang tải…</Empty>;
+  return (
+    <>
+      <div className="text-sm text-slate-600 mb-3">{worked} ngày đi làm · {late} lần trễ · {rows.filter(r => r.status === 'emergency_leave').length} lần báo nghỉ · {rows.filter(r => r.status === 'absent').length} lần vắng</div>
+      {list.length === 0 ? <Empty>Chưa có dữ liệu.</Empty> : (
+        <table className="w-full text-sm"><tbody className="divide-y divide-slate-100">
+          {list.map(r => (
+            <tr key={r.id}><td className="py-2 num text-slate-500">{dateVN(r.date)}</td><td><StatusPill status={r.status} /></td><td className="num">{timeVN(r.checkInTime)} – {timeVN(r.checkOutTime)}</td><td className="text-slate-500 truncate max-w-48">{r.note}</td></tr>
+          ))}
+        </tbody></table>
+      )}
+    </>
+  );
+}

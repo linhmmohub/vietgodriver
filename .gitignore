@@ -6,3 +6,9 @@ coverage/
 *.log
 .env*
 !.env.example
+node_modules
+dist
+firebase-key.json
+*.key.json
+sao-luu
+.vercel

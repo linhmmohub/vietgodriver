@@ -1,0 +1,203 @@
+import { createHash } from 'node:crypto';
+import type { Firestore } from 'firebase-admin/firestore';
+import {
+  COL, type Attendance, type AttendanceEvent, type BotRecord, type Driver, type Role,
+  botRecordToAttendance, driverForBot, isActiveDriver, matchDriver, vnToday, addDays,
+} from '../../shared/model.js';
+import { HttpError, hashPassword, verifyPassword } from './http.js';
+
+export async function loadDrivers(db: Firestore): Promise<Driver[]> {
+  const snap = await db.collection(COL.drivers).get();
+  return snap.docs.map(d => ({ ...(d.data() as Driver), id: d.id }));
+}
+
+export async function activeDriversForBot(db: Firestore) {
+  const all = await loadDrivers(db);
+  return all.filter(isActiveDriver).map(driverForBot).sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+}
+
+const BOT_FIELDS: (keyof Attendance)[] = [
+  'status', 'checkInTime', 'checkOutTime', 'timeRange', 'late', 'lateMinutes', 'dispatchLocked', 'note', 'shift',
+];
+const fingerprint = (a: Partial<Attendance>) =>
+  createHash('sha1').update(JSON.stringify(BOT_FIELDS.map(k => a[k] ?? null))).digest('hex').slice(0, 16);
+
+export type SyncResult = { id: string; result: 'written' | 'unchanged' | 'no_driver' | 'invalid' };
+
+/**
+ * Nhận bản ghi điểm danh từ bot và ghi vào driver_attendance.
+ * - Gửi lại nhiều lần không ghi trùng (so dấu vân tay nội dung).
+ * - Quản lý sửa trên web thì bản sửa được giữ cho tới khi bản ghi trong bot đổi tiếp
+ *   (bot luôn lấy thay đổi từ web về trước khi gửi lên, xem webChangesSince).
+ */
+export async function syncBotRecords(db: Firestore, records: BotRecord[], now = new Date()): Promise<SyncResult[]> {
+  if (!Array.isArray(records)) throw new HttpError(400, 'records_required');
+  if (records.length > 500) throw new HttpError(413, 'too_many_records');
+  const drivers = await loadDrivers(db);
+  const nowIso = now.toISOString();
+  const results: SyncResult[] = [];
+
+  for (const rec of records) {
+    if (!rec || typeof rec !== 'object' || !/^\d{4}-\d{2}-\d{2}$/.test(rec.date || '') || !rec.id) {
+      results.push({ id: String(rec?.id ?? ''), result: 'invalid' }); continue;
+    }
+    const driver = matchDriver(rec, drivers);
+    if (!driver) { results.push({ id: rec.id, result: 'no_driver' }); continue; }
+
+    const next = botRecordToAttendance(rec, driver, nowIso);
+    const fp = fingerprint(next);
+    const ref = db.collection(COL.attendance).doc(next.id);
+
+    const outcome = await db.runTransaction(async tx => {
+      const snap = await tx.get(ref);
+      const prev = snap.exists ? (snap.data() as Attendance & { botFingerprint?: string }) : undefined;
+      if (prev?.botFingerprint === fp) return 'unchanged' as const;
+      const merged: Record<string, unknown> = { ...next, botFingerprint: fp, botSyncedAt: nowIso };
+      if (!next.checkOutTime) merged.checkOutTime = null;
+      // Quản lý vừa sửa trên web mà bot chưa nhận: giữ trạng thái/khoá của web, bot sẽ nhận và áp dụng ở lượt này.
+      const webEditPending = !!prev && !!prev.updatedBy && prev.updatedBy !== 'bot' &&
+        (!(prev as any).botSyncedAt || prev.updatedAt > (prev as any).botSyncedAt);
+      if (webEditPending) {
+        for (const k of ['status', 'dispatchLocked', 'lockReason', 'lockChangedAt', 'lockChangedBy', 'updatedAt', 'updatedBy', 'note'] as const) delete merged[k];
+        next.status = prev!.status; next.dispatchLocked = prev!.dispatchLocked;
+      }
+      tx.set(ref, merged, { merge: true });
+
+      const statusChanged = !prev || prev.status !== next.status;
+      const lockChanged = !!prev?.dispatchLocked !== !!next.dispatchLocked;
+      if (statusChanged || lockChanged) {
+        const ev: AttendanceEvent = {
+          id: `bot_${rec.id}_${fp}`,
+          driverId: driver.id, driverCode: driver.code || '', driverName: driver.name, date: rec.date,
+          eventType: lockChanged ? (next.dispatchLocked ? 'lock' : 'unlock')
+            : next.status === 'off_duty' ? 'check_out' : next.status === 'on_duty' ? 'check_in' : 'status_update',
+          status: next.status, occurredAt: nowIso, note: next.note || '', recordedBy: 'bot', actor: rec.zaloSenderName || 'Bot Zalo',
+        };
+        tx.set(db.collection(COL.events).doc(ev.id), ev);
+      }
+      return 'written' as const;
+    });
+    results.push({ id: rec.id, result: outcome });
+  }
+  return results;
+}
+
+/** Thay đổi do quản lý làm trên web (khoá/mở khoá, đổi trạng thái) để bot áp dụng lại. */
+export async function webChangesSince(db: Firestore, sinceIso: string, now = new Date()) {
+  const today = vnToday(now);
+  const dates = [addDays(today, -1), today, addDays(today, 1)];
+  const snap = await db.collection(COL.attendance).where('date', 'in', dates).get();
+  return snap.docs
+    .map(d => d.data() as Attendance)
+    .filter(a => a.updatedBy && a.updatedBy !== 'bot' && (!sinceIso || a.updatedAt > sinceIso))
+    .map(a => ({
+      id: a.id, driverId: a.driverId, driverName: a.driverName, driverPhone: a.driverPhone, date: a.date,
+      status: a.status, dispatchLocked: !!a.dispatchLocked, note: a.note || '', updatedAt: a.updatedAt, updatedBy: a.updatedBy,
+    }));
+}
+
+export async function recordHeartbeat(db: Firestore, body: any, now = new Date()) {
+  const doc = {
+    lastSeenAt: now.toISOString(),
+    version: String(body?.version || '').slice(0, 40),
+    pendingQueue: Number(body?.pendingQueue) || 0,
+    driversLoaded: Number(body?.driversLoaded) || 0,
+    zaloConnected: !!body?.zaloConnected,
+    lastError: String(body?.lastError || '').slice(0, 300),
+  };
+  await db.collection(COL.botStatus).doc('main').set(doc, { merge: true });
+  return doc;
+}
+
+/* ---------------- Tài khoản quản lý ---------------- */
+
+export interface OpsUser {
+  id: string; username: string; displayName: string; role: Role; passwordHash: string;
+  isActive: boolean; mustChangePassword?: boolean; createdAt: string; lastLogin?: string;
+}
+
+const WEAK_DEFAULTS = new Set(['admin123', 'nv123', '123456', 'admin']);
+const normUser = (u: string) => String(u || '').trim().toLowerCase();
+
+/**
+ * Đăng nhập. Lần đầu, tài khoản cũ (system_users, mật khẩu base64) được chuyển sang ops_users
+ * với mật khẩu băm scrypt; mật khẩu mặc định yếu bị bắt đổi ngay.
+ */
+export async function login(db: Firestore, username: string, password: string, now = new Date()): Promise<OpsUser> {
+  const uname = normUser(username);
+  if (!uname || !password) throw new HttpError(400, 'missing_credentials', 'Nhập tên đăng nhập và mật khẩu.');
+  const users = db.collection(COL.users);
+  const found = await users.where('username', '==', uname).limit(1).get();
+  let user: OpsUser | undefined = found.empty ? undefined : ({ ...(found.docs[0].data() as OpsUser), id: found.docs[0].id });
+
+  if (!user) {
+    const legacy = await db.collection(COL.legacyUsers).where('username', '==', uname).limit(1).get();
+    const L = legacy.empty ? undefined : legacy.docs[0].data() as any;
+    const legacyOk = L && L.isActive !== false && typeof L.passwordHash === 'string' &&
+      Buffer.from(L.passwordHash, 'base64').toString('utf8') === password;
+    if (!legacyOk) throw new HttpError(401, 'bad_credentials', 'Sai tên đăng nhập hoặc mật khẩu.');
+    const role: Role = L.role === 'super_admin' ? 'admin' : 'manager';
+    user = {
+      id: legacy.docs[0].id, username: uname, displayName: L.displayName || uname, role,
+      passwordHash: hashPassword(password), isActive: true,
+      mustChangePassword: WEAK_DEFAULTS.has(password) || password.length < 8, createdAt: now.toISOString(),
+    };
+    await users.doc(user.id).set(user);
+  } else if (!user.isActive || !verifyPassword(password, user.passwordHash)) {
+    throw new HttpError(401, 'bad_credentials', 'Sai tên đăng nhập hoặc mật khẩu.');
+  }
+  await users.doc(user.id).update({ lastLogin: now.toISOString() });
+  return user;
+}
+
+export function validateNewPassword(pw: string) {
+  if (typeof pw !== 'string' || pw.length < 8) throw new HttpError(400, 'weak_password', 'Mật khẩu mới cần ít nhất 8 ký tự.');
+  if (WEAK_DEFAULTS.has(pw)) throw new HttpError(400, 'weak_password', 'Không dùng lại mật khẩu mặc định.');
+}
+
+export async function changePassword(db: Firestore, uid: string, oldPw: string, newPw: string) {
+  const ref = db.collection(COL.users).doc(uid);
+  const snap = await ref.get();
+  if (!snap.exists) throw new HttpError(404, 'not_found');
+  const u = snap.data() as OpsUser;
+  if (!verifyPassword(oldPw, u.passwordHash)) throw new HttpError(400, 'bad_old_password', 'Mật khẩu hiện tại không đúng.');
+  validateNewPassword(newPw);
+  await ref.update({ passwordHash: hashPassword(newPw), mustChangePassword: false });
+}
+
+export async function listUsers(db: Firestore) {
+  const snap = await db.collection(COL.users).get();
+  return snap.docs.map(d => {
+    const { passwordHash: _omit, ...rest } = d.data() as OpsUser;
+    return { ...rest, id: d.id };
+  });
+}
+
+export async function upsertUser(db: Firestore, body: any, now = new Date()) {
+  const username = normUser(body?.username);
+  if (!/^[a-z0-9._-]{3,32}$/.test(username)) throw new HttpError(400, 'bad_username', 'Tên đăng nhập 3–32 ký tự: chữ không dấu, số, . _ -');
+  const role: Role = body?.role === 'admin' ? 'admin' : 'manager';
+  const users = db.collection(COL.users);
+  const existing = await users.where('username', '==', username).limit(1).get();
+  if (body?.id) {
+    const ref = users.doc(String(body.id));
+    const snap = await ref.get();
+    if (!snap.exists) throw new HttpError(404, 'not_found');
+    if (!existing.empty && existing.docs[0].id !== ref.id) throw new HttpError(409, 'username_taken', 'Tên đăng nhập đã có.');
+    const patch: Record<string, unknown> = {
+      username, role, displayName: String(body.displayName || username).slice(0, 60), isActive: body.isActive !== false,
+    };
+    if (body.password) { validateNewPassword(body.password); patch.passwordHash = hashPassword(body.password); patch.mustChangePassword = true; }
+    await ref.update(patch);
+    return { id: ref.id };
+  }
+  if (!existing.empty) throw new HttpError(409, 'username_taken', 'Tên đăng nhập đã có.');
+  validateNewPassword(body?.password);
+  const ref = users.doc();
+  const user: OpsUser = {
+    id: ref.id, username, role, displayName: String(body.displayName || username).slice(0, 60),
+    passwordHash: hashPassword(body.password), isActive: true, mustChangePassword: true, createdAt: now.toISOString(),
+  };
+  await ref.set(user);
+  return { id: ref.id };
+}
