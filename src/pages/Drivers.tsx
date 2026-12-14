@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Plus, Search, AlertTriangle } from 'lucide-react';
-import { useDrivers, useDriverAttendance, saveDriver, deleteDriver, nextDriverCode } from '../lib/data';
+import { useDrivers, useDriverAttendance, saveDriver, setResigned, nextDriverCode } from '../lib/data';
 import { useSession } from '../lib/session';
 import { Card, PageHeader, Btn, Input, Select, Field, Modal, Tag, Empty, money, dateVN, timeVN, StatusPill, ErrorBox } from '../components/ui';
 import { isActiveDriver, isResigned, attendanceCode, digits, type Driver } from '../../shared/model';
@@ -70,7 +70,7 @@ export default function Drivers() {
                       <td className="px-3 num font-medium">{attendanceCode(d)}</td>
                       <td className="px-3 hidden md:table-cell">{d.licensePlate || '–'}</td>
                       <td className="px-3 hidden md:table-cell num">{debt > 0 ? <span className="text-rose-600">Nợ {money(debt)}</span> : money(d.uniformFeePaid)}</td>
-                      <td className="px-3">{g === 'active' ? <Tag tone="emerald">{d.workingType === 'parttime' ? 'Bán thời gian' : 'Toàn thời gian'}</Tag> : g === 'pending' ? <Tag tone="amber">Chờ duyệt</Tag> : g === 'revoked' ? <Tag tone="rose">Thu hồi</Tag> : <Tag>Đã nghỉ</Tag>}</td>
+                      <td className="px-3">{g === 'active' ? <Tag tone="emerald">{d.workingType === 'parttime' ? 'Bán thời gian' : 'Toàn thời gian'}</Tag> : g === 'pending' ? <Tag tone="amber">Chờ duyệt</Tag> : g === 'revoked' ? <Tag tone="rose">Thu hồi</Tag> : <Tag>Đã nghỉ{(d as any).resignedAt ? ' ' + dateVN(String((d as any).resignedAt).slice(0, 10)) : ''}</Tag>}</td>
                     </tr>
                   );
                 })}
@@ -114,15 +114,24 @@ function DriverModal({ driver, all, onClose }: { driver: Driver | null; all: Dri
       onClose();
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   }
-  async function remove() {
-    if (!driver || !confirm(`Xoá hẳn hồ sơ ${driver.name}? Không khôi phục được. Nên dùng "Đã nghỉ việc" thay vì xoá.`)) return;
-    await deleteDriver(me!, driver); onClose();
+  const resigned = !!driver && isResigned(driver);
+  async function toggleResign() {
+    if (!driver) return;
+    if (!resigned) {
+      const reason = prompt(`Cho ${driver.name} nghỉ việc? Hồ sơ vẫn được giữ, chỉ ẩn khỏi điểm danh và bot Zalo.\nLý do (có thể bỏ trống):`, '');
+      if (reason === null) return;
+      await setResigned(me!, driver, true, reason.trim());
+    } else {
+      if (!confirm(`Cho ${driver.name} đi làm lại? Tài xế sẽ hiện lại trong điểm danh và bot Zalo.`)) return;
+      await setResigned(me!, driver, false);
+    }
+    onClose();
   }
 
   return (
     <Modal wide title={driver ? `${driver.code} · ${driver.name}` : 'Thêm tài xế'} onClose={onClose}
       footer={<>
-        {driver && me!.role === 'admin' && <Btn variant="ghost" className="mr-auto text-rose-600" onClick={remove}>Xoá hồ sơ</Btn>}
+        {driver && <Btn variant="outline" className={`mr-auto ${resigned ? '' : '!text-rose-600'}`} onClick={toggleResign}>{resigned ? 'Cho đi làm lại' : 'Cho nghỉ việc'}</Btn>}
         <Btn variant="ghost" onClick={onClose}>Đóng</Btn><Btn onClick={save} disabled={busy}>{busy ? 'Đang lưu…' : 'Lưu'}</Btn>
       </>}>
       <div className="flex gap-1 mb-4 border-b border-slate-200 -mt-1">
@@ -149,6 +158,7 @@ function DriverModal({ driver, all, onClose }: { driver: Driver | null; all: Dri
             </Select>
           </Field>
           <Field label="Tên Zalo (nếu khác tên thật)"><Input value={f.zaloName || ''} onChange={e => set('zaloName', e.target.value)} /></Field>
+          {resigned && <div className="sm:col-span-2 rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-600">Đã nghỉ việc{(driver as any).resignedAt ? ' từ ' + dateVN(String((driver as any).resignedAt).slice(0, 10)) : ''}{(driver as any).resignedReason ? ': ' + (driver as any).resignedReason : ''}. Không hiện trong điểm danh và bot Zalo.</div>}
           <div className="sm:col-span-2"><Field label="Ghi chú"><Input value={f.generalNote || ''} onChange={e => set('generalNote', e.target.value)} /></Field></div>
         </div>
       )}

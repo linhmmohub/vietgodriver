@@ -9,7 +9,7 @@ service cloud.firestore {
 
     match /drivers/{id} {
       allow read, create, update: if staff();
-      allow delete: if admin();
+      allow delete: if false; // không xoá hồ sơ, chỉ đổi sang "Đã nghỉ việc"
     }
     match /driver_attendance/{id} {
       allow read, create, update: if staff();

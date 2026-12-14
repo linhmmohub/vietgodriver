@@ -64,9 +64,14 @@ export async function saveDriver(me: Me, d: Partial<Driver> & { id?: string }, i
   return id;
 }
 
-export async function deleteDriver(me: Me, d: Driver) {
-  await deleteDoc(doc(db, COL.drivers, d.id));
-  await audit(me, 'DRIVER_DELETE', `Xoá tài xế ${d.name}`, d.name);
+/** Không bao giờ xoá hồ sơ: chỉ đổi sang "Đã nghỉ việc" (ẩn khỏi điểm danh và bot), có thể cho đi làm lại. */
+export async function setResigned(me: Me, d: Driver, resigned: boolean, reason = '') {
+  const t = nowIso();
+  const patch: Record<string, unknown> = resigned
+    ? { workingType: 'resigned', previousWorkingType: d.workingType && d.workingType !== 'resigned' ? d.workingType : 'fulltime', resignedAt: t, resignedReason: reason, updatedAt: t }
+    : { workingType: (d as any).previousWorkingType || 'fulltime', rehiredAt: t, updatedAt: t };
+  await updateDoc(doc(db, COL.drivers, d.id), patch);
+  await audit(me, 'DRIVER_UPDATE', resigned ? `Cho nghỉ việc ${d.name}${reason ? ': ' + reason : ''}` : `Cho đi làm lại ${d.name}`, d.name);
 }
 
 /** Quản lý đổi trạng thái / khoá nhận đơn trên web. Bot sẽ nhận lại thay đổi này. */

@@ -16,6 +16,12 @@ export async function activeDriversForBot(db: Firestore) {
   return all.filter(isActiveDriver).map(driverForBot).sort((a, b) => a.name.localeCompare(b.name, 'vi'));
 }
 
+/** Tài xế đã nghỉ / thu hồi / chưa duyệt: bot phải ẩn khỏi điểm danh (không xoá). */
+export async function inactiveDriversForBot(db: Firestore) {
+  const all = await loadDrivers(db);
+  return all.filter(d => d.name && !isActiveDriver(d)).map(d => ({ id: d.id, name: d.name, phone: String(d.phone || '').replace(/\D/g, ''), reason: d.isRevoked ? 'revoked' : d.approvalStatus === 'pending' ? 'pending' : 'resigned' }));
+}
+
 const BOT_FIELDS: (keyof Attendance)[] = [
   'status', 'checkInTime', 'checkOutTime', 'timeRange', 'late', 'lateMinutes', 'dispatchLocked', 'note', 'shift',
 ];
