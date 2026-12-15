@@ -1,15 +1,77 @@
 import { useMemo } from 'react';
-import { Lock, Unlock, MessageCircle } from 'lucide-react';
+import { Lock, Unlock, MessageCircle, Phone } from 'lucide-react';
 import { useAttendance, useDrivers, useEvents, setAttendance } from '../lib/data';
 import { useSession } from '../lib/session';
 import { useVnNow } from '../lib/useToday';
 import { Card, PageHeader, Stat, Btn, Empty, timeVN, dateVN, Tag } from '../components/ui';
-import { isActiveDriver, attendanceCode, addDays, type Attendance } from '../../shared/model';
+import { isActiveDriver, attendanceCode, addDays, digits, DAY_PARTS, dayPartState, type Attendance, type Driver, type DayPartState } from '../../shared/model';
 
 const EVENT_TEXT: Record<string, string> = {
   check_in: 'điểm danh vào ca', check_out: 'kết thúc ca', status_update: 'đổi trạng thái', lock: 'bị khoá nhận đơn', unlock: 'được mở khoá nhận đơn',
   checkin_rejected: 'bị chặn: người khác dùng mã điểm danh', zalo_bound: 'được gắn Zalo lần đầu', zalo_unbound: 'được gỡ gắn Zalo',
 };
+
+/** Thống kê theo buổi Sáng / Chiều / Tối: ai online, ai báo nghỉ, ai chưa online chưa báo (bấm số để gọi). */
+function DayParts({ active, byDriver, nowMin }: { active: Driver[]; byDriver: Map<string, Attendance>; nowMin: number }) {
+  const phoneLink = (d: Driver) => d.phone ? <a href={`tel:${digits(d.phone)}`} className="inline-flex items-center gap-1 text-sky-700 hover:underline num shrink-0"><Phone size={12} />{d.phone}</a> : null;
+  return (
+    <div className="grid md:grid-cols-3 gap-3 mb-6">
+      {DAY_PARTS.map(part => {
+        const groups: Record<DayPartState, { d: Driver; a?: Attendance }[]> = { online: [], leave: [], missing: [], other: [] };
+        active.forEach(d => { const a = byDriver.get(d.id); groups[dayPartState(a, part)].push({ d, a }); });
+        const isNow = nowMin >= part.from && nowMin < part.to;
+        const pad = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+        return (
+          <Card key={part.key} className={isNow ? 'ring-2 ring-sky-400' : ''}>
+            <div className={`px-4 py-2.5 border-b border-slate-200 flex items-center justify-between ${isNow ? 'bg-sky-50' : ''}`}>
+              <h2 className="font-medium text-slate-900">Buổi {part.label} <span className="text-xs text-slate-500 num">{pad(part.from)}–{pad(part.to)}</span>{isNow && <span className="ml-2"><Tag tone="sky">Đang diễn ra</Tag></span>}</h2>
+              <span className="text-sm"><b className="text-emerald-700 num">{groups.online.length}</b> <span className="text-slate-500">online</span></span>
+            </div>
+            <div className="p-3 space-y-3 text-sm">
+              <section>
+                <div className="text-xs font-medium text-rose-700 mb-1">Chưa online, chưa báo ({groups.missing.length})</div>
+                {groups.missing.length === 0 ? <div className="text-xs text-slate-400">Không ai.</div> : (
+                  <ul className="space-y-1">
+                    {groups.missing.map(({ d }) => (
+                      <li key={d.id} className="flex items-center justify-between gap-2 rounded-md bg-rose-50 px-2 py-1">
+                        <span className="truncate">{d.name} <span className="text-slate-400 num">{attendanceCode(d)}</span></span>{phoneLink(d)}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+              <section>
+                <div className="text-xs font-medium text-emerald-700 mb-1">Đang online ({groups.online.length})</div>
+                {groups.online.length === 0 ? <div className="text-xs text-slate-400">Chưa ai.</div> : (
+                  <ul className="space-y-1">
+                    {groups.online.map(({ d, a }) => (
+                      <li key={d.id} className="flex items-center justify-between gap-2 px-2">
+                        <span className="truncate">{d.name} <span className="text-slate-400 num">{attendanceCode(d)}</span> <span className="text-xs text-slate-500">{a?.timeRange || ''}</span></span>{phoneLink(d)}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+              {groups.leave.length > 0 && (
+                <section>
+                  <div className="text-xs font-medium text-sky-700 mb-1">Báo nghỉ ({groups.leave.length})</div>
+                  <ul className="space-y-1">
+                    {groups.leave.map(({ d, a }) => (
+                      <li key={d.id} className="px-2"><span>{d.name}</span> <span className="text-xs text-slate-500">{a?.note || ''}</span></li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+              {groups.other.length > 0 && (
+                <div className="text-xs text-slate-500">Đã điểm danh nhưng không làm buổi này: {groups.other.map(x => x.d.name).join(', ')}</div>
+              )}
+            </div>
+          </Card>
+        );
+      })}
+    </div>
+  );
+}
 
 export default function Dashboard() {
   const { me } = useSession();
@@ -39,6 +101,8 @@ export default function Dashboard() {
         <Stat label="Chưa điểm danh" value={missing.length} tone={missing.length ? 'rose' : 'slate'} />
         <Stat label="Đang khoá nhận đơn" value={locked.length} tone={locked.length ? 'amber' : 'slate'} sub={now.hour >= 21 ? `${tomorrowCount} đã đăng ký ngày mai` : undefined} />
       </div>
+
+      <DayParts active={active} byDriver={byDriver} nowMin={now.hour * 60 + now.minute} />
 
       <div className="grid lg:grid-cols-5 gap-4">
         <div className="lg:col-span-3 space-y-4">

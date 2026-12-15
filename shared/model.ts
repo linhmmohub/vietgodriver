@@ -142,6 +142,63 @@ export function vnNow(now = new Date()) {
 
 export const vnToday = (now = new Date()) => vnNow(now).date;
 
+/** Các buổi để thống kê ai online (giờ VN, phút từ 0h). Muốn đổi giờ buổi thì sửa ở đây. */
+export const DAY_PARTS = [
+  { key: 'sang', label: 'Sáng', from: 6 * 60, to: 12 * 60 },
+  { key: 'chieu', label: 'Chiều', from: 12 * 60, to: 18 * 60 },
+  { key: 'toi', label: 'Tối', from: 18 * 60, to: 24 * 60 },
+] as const;
+export type DayPartKey = typeof DAY_PARTS[number]['key'];
+
+/** "8h - 12h", "18h30 - 22h", "6:30 - 22h", "06:00 - 14:00", "full" -> [phút bắt đầu, phút kết thúc]. */
+export function parseTimeRange(s?: string): [number, number] | null {
+  const t = (s || '').toLowerCase();
+  if (/full|cả\s*ngày|ca\s*ngay|toàn\s*ca|toan\s*ca/.test(t) && !/\d/.test(t)) return [6 * 60, 24 * 60];
+  const nums = [...t.matchAll(/(\d{1,2})\s*(?:(?:h|g|giờ|:)\s*(\d{2})?)?/g)]
+    .map(m => +m[1] * 60 + (m[2] ? +m[2] : 0)).filter(x => x <= 24 * 60);
+  if (nums.length < 2) return null;
+  let [a, b] = nums;
+  if (b <= a) b = Math.min(24 * 60, b + 12 * 60); // "8h - 2h" -> 8h - 14h
+  return b > a ? [a, b] : null;
+}
+
+/** Giờ VN (phút) từ ISO. */
+const vnMinutes = (iso?: string) => {
+  if (!iso) return null;
+  const t = new Date(Date.parse(iso) + 7 * 3600_000);
+  return isNaN(t.getTime()) ? null : t.getUTCHours() * 60 + t.getUTCMinutes();
+};
+
+/** Buổi nghỉ nửa ngày ghi trong lý do ("... (nghỉ buổi chiều)"); rỗng = nghỉ cả ngày. */
+export function leaveDayPart(note?: string): DayPartKey | '' {
+  const t = (note || '').toLowerCase();
+  if (/nghỉ buổi sáng/.test(t)) return 'sang';
+  if (/nghỉ buổi chiều/.test(t)) return 'chieu';
+  if (/nghỉ buổi tối/.test(t)) return 'toi';
+  return '';
+}
+
+export type DayPartState = 'online' | 'leave' | 'missing' | 'other';
+
+/** Tình trạng một tài xế trong một buổi. */
+export function dayPartState(a: Attendance | undefined, part: typeof DAY_PARTS[number]): DayPartState {
+  if (!a || a.status === 'absent') return 'missing';
+  if (a.status === 'emergency_leave') {
+    const half = leaveDayPart(a.note);
+    return !half || half === part.key ? 'leave' : 'missing';
+  }
+  if (a.status === 'on_duty' || a.status === 'off_duty' || a.status === 'standby') {
+    let r = parseTimeRange(a.timeRange);
+    if (!r) {
+      const s = vnMinutes(a.checkInTime);
+      if (s == null) return 'online';
+      r = [s, vnMinutes(a.checkOutTime) ?? 24 * 60];
+    }
+    return r[0] < part.to && r[1] > part.from ? 'online' : 'other';
+  }
+  return 'missing';
+}
+
 export function addDays(date: string, n: number) {
   const d = new Date(date + 'T00:00:00Z');
   d.setUTCDate(d.getUTCDate() + n);
