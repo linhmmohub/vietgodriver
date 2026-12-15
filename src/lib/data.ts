@@ -4,7 +4,7 @@ import {
 } from 'firebase/firestore';
 import { db } from './firebase';
 import {
-  COL, type Attendance, type AttendanceEvent, type Driver, type Expense, type DayStatus, attendanceDocId, digits, ZALO_BIND_FIELDS,
+  COL, type Attendance, type AttendanceEvent, type Driver, type Expense, type DayStatus, attendanceDocId, digits, ZALO_BIND_FIELDS, EXEMPT_FIELDS,
 } from '../../shared/model';
 import type { Me } from './session';
 
@@ -61,6 +61,7 @@ export async function saveDriver(me: Me, d: Partial<Driver> & { id?: string }, i
   const data: Record<string, unknown> = { ...d, id, phone: digits(d.phone), updatedAt: nowIso() };
   // Gắn Zalo do bot và nút "Gỡ gắn Zalo" quản lý; form mở từ trước không được ghi đè.
   for (const k of ZALO_BIND_FIELDS) delete data[k];
+  for (const k of EXEMPT_FIELDS) delete data[k];
   await setDoc(doc(db, COL.drivers, id), data, { merge: true });
   await audit(me, isNew ? 'DRIVER_CREATE' : 'DRIVER_UPDATE', `${isNew ? 'Thêm' : 'Sửa'} tài xế ${d.name}`, d.name);
   return id;

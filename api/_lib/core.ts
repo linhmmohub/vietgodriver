@@ -163,6 +163,33 @@ export async function applyZaloEvents(db: Firestore, events: ZaloEvent[], now = 
   return out;
 }
 
+/** Quản trị đưa tài xế vào / bỏ khỏi danh sách "không làm thường xuyên" (miễn điểm danh bắt buộc). */
+export async function setAttendanceExempt(db: Firestore, who: { uid: string; name: string; role: Role }, driverId: string, exempt: boolean, reason = '', now = new Date()) {
+  if (!driverId) throw new HttpError(400, 'driver_required');
+  const ref = db.collection(COL.drivers).doc(String(driverId));
+  const nowIso = now.toISOString();
+  const why = String(reason || '').trim().slice(0, 200);
+  const d = await db.runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new HttpError(404, 'not_found', 'Không tìm thấy tài xế.');
+    const cur = snap.data() as Driver;
+    tx.set(ref, exempt
+      ? { attendanceExempt: true, exemptAt: nowIso, exemptBy: who.name, exemptReason: why, updatedAt: nowIso }
+      : { attendanceExempt: false, exemptAt: nowIso, exemptBy: who.name, exemptReason: '', updatedAt: nowIso }, { merge: true });
+    const a = db.collection(COL.audit).doc();
+    tx.set(a, {
+      id: a.id, timestamp: nowIso, username: who.uid, displayName: who.name, role: who.role,
+      actionType: 'DRIVER_UPDATE', actionLabel: exempt ? 'Thêm vào DS không làm thường xuyên' : 'Bỏ khỏi DS không làm thường xuyên',
+      description: exempt
+        ? `${who.name} đưa ${cur.name} vào danh sách không làm thường xuyên (miễn điểm danh)${why ? ': ' + why : ''}`
+        : `${who.name} bỏ ${cur.name} khỏi danh sách không làm thường xuyên, từ nay phải điểm danh`,
+      targetName: cur.name,
+    });
+    return cur;
+  });
+  return { ok: true, driverId: ref.id, name: d.name, attendanceExempt: exempt };
+}
+
 /** Quản trị gỡ gắn Zalo (tài xế đổi điện thoại / gắn nhầm). Lần điểm danh tiếp theo sẽ gắn lại. */
 export async function unbindZalo(db: Firestore, who: { uid: string; name: string; role: Role }, driverId: string, now = new Date()) {
   if (!driverId) throw new HttpError(400, 'driver_required');

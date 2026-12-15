@@ -13,6 +13,7 @@ const PROTECTED = new Set([
   'id', 'approvalStatus', 'approvedBy', 'approvedAt', 'rejectionReason', 'updatedAt', 'updatedBy',
   'resignedAt', 'resignedReason', 'previousWorkingType', 'rehiredAt',
   'zaloUserId', 'zaloBoundName', 'zaloBoundAt', 'zaloUnboundAt', 'zaloUnboundBy',
+  'attendanceExempt', 'exemptAt', 'exemptBy', 'exemptReason',
 ]);
 
 function clean(input: Record<string, unknown>) {

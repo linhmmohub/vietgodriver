@@ -50,6 +50,11 @@ export interface Driver {
   zaloUserId?: string;
   zaloBoundName?: string;
   zaloBoundAt?: string;
+  /** Không làm thường xuyên: miễn điểm danh bắt buộc (không bị nhắc 8:30, không bị khoá 9:00). Chỉ Quản trị bật/tắt. */
+  attendanceExempt?: boolean;
+  exemptAt?: string;
+  exemptBy?: string;
+  exemptReason?: string;
   updatedAt?: string;
   [extra: string]: unknown;
 }
@@ -312,8 +317,12 @@ export function driverForBot(d: Driver) {
     online: false,
     isRevoked: false,
     zaloUserId: String(d.zaloUserId || ''),
+    attendanceExempt: !!d.attendanceExempt,
   };
 }
+
+/** Các trường "không làm thường xuyên": chỉ đổi qua nút của Quản trị (có nhật ký), form hồ sơ không ghi đè. */
+export const EXEMPT_FIELDS = ['attendanceExempt', 'exemptAt', 'exemptBy', 'exemptReason'] as const;
 
 /** Các trường gắn Zalo: chỉ bot (gắn lần đầu) và Quản trị (gỡ gắn) được đổi, form hồ sơ không ghi đè. */
 export const ZALO_BIND_FIELDS = ['zaloUserId', 'zaloBoundName', 'zaloBoundAt', 'zaloUnboundAt', 'zaloUnboundBy'] as const;

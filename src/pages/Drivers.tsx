@@ -5,7 +5,7 @@ import { useSession } from '../lib/session';
 import { Card, PageHeader, Btn, Input, Select, Field, Modal, Tag, Empty, money, dateVN, timeVN, StatusPill, ErrorBox } from '../components/ui';
 import { isActiveDriver, isResigned, attendanceCode, digits, type Driver } from '../../shared/model';
 
-type Group = 'active' | 'pending' | 'resigned' | 'revoked' | 'all';
+type Group = 'active' | 'exempt' | 'pending' | 'resigned' | 'revoked' | 'all';
 const groupOf = (d: Driver): Group =>
   d.isRevoked ? 'revoked' : isResigned(d) ? 'resigned' : d.approvalStatus === 'pending' ? 'pending' : isActiveDriver(d) ? 'active' : 'all';
 
@@ -24,12 +24,13 @@ export default function Drivers() {
   const list = useMemo(() => {
     const s = search.trim().toLowerCase();
     return drivers.rows
-      .filter(d => group === 'all' || groupOf(d) === group)
+      .filter(d => inGroup(d, group))
       .filter(d => !s || `${d.name} ${d.phone} ${d.code} ${d.licensePlate}`.toLowerCase().includes(s))
       .sort((a, b) => String(a.code).localeCompare(String(b.code), 'vi', { numeric: true }));
   }, [drivers.rows, group, search]);
 
-  const count = (g: Group) => g === 'all' ? drivers.rows.length : drivers.rows.filter(d => groupOf(d) === g).length;
+  const inGroup = (d: Driver, g: Group) => g === 'all' || (g === 'exempt' ? isActiveDriver(d) && !!d.attendanceExempt : groupOf(d) === g);
+  const count = (g: Group) => drivers.rows.filter(d => inGroup(d, g)).length;
 
   return (
     <>
@@ -46,7 +47,7 @@ export default function Drivers() {
           <Input placeholder="Tìm tên, SĐT, mã, biển số" value={search} onChange={e => setSearch(e.target.value)} className="pl-9" />
         </div>
         <div className="flex gap-1.5 overflow-x-auto">
-          {([['active', 'Đang hoạt động'], ['pending', 'Chờ duyệt'], ['resigned', 'Đã nghỉ'], ['revoked', 'Thu hồi'], ['all', 'Tất cả']] as [Group, string][]).map(([g, l]) => (
+          {([['active', 'Đang hoạt động'], ['exempt', 'Không làm thường xuyên'], ['pending', 'Chờ duyệt'], ['resigned', 'Đã nghỉ'], ['revoked', 'Thu hồi'], ['all', 'Tất cả']] as [Group, string][]).map(([g, l]) => (
             <button key={g} onClick={() => setGroup(g)} className={`whitespace-nowrap rounded-full px-3 py-1 text-sm ${group === g ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-600'}`}>{l} <span className="opacity-70 num">{count(g)}</span></button>
           ))}
         </div>
@@ -70,7 +71,7 @@ export default function Drivers() {
                       <td className="px-3 num font-medium">{attendanceCode(d)}{d.zaloUserId && <span title={`Đã gắn Zalo: ${d.zaloBoundName || ''}`} className="ml-1 text-emerald-600 text-xs">● gắn</span>}</td>
                       <td className="px-3 hidden md:table-cell">{d.licensePlate || '–'}</td>
                       <td className="px-3 hidden md:table-cell num">{debt > 0 ? <span className="text-rose-600">Nợ {money(debt)}</span> : money(d.uniformFeePaid)}</td>
-                      <td className="px-3">{g === 'active' ? <Tag tone="emerald">{d.workingType === 'parttime' ? 'Bán thời gian' : 'Toàn thời gian'}</Tag> : g === 'pending' ? <Tag tone="amber">Chờ duyệt</Tag> : g === 'revoked' ? <Tag tone="rose">Thu hồi</Tag> : <Tag>Đã nghỉ{(d as any).resignedAt ? ' ' + dateVN(String((d as any).resignedAt).slice(0, 10)) : ''}</Tag>}</td>
+                      <td className="px-3">{g === 'active' && d.attendanceExempt ? <Tag tone="amber">Không làm thường xuyên</Tag> : g === 'active' ? <Tag tone="emerald">{d.workingType === 'parttime' ? 'Bán thời gian' : 'Toàn thời gian'}</Tag> : g === 'pending' ? <Tag tone="amber">Chờ duyệt</Tag> : g === 'revoked' ? <Tag tone="rose">Thu hồi</Tag> : <Tag>Đã nghỉ{(d as any).resignedAt ? ' ' + dateVN(String((d as any).resignedAt).slice(0, 10)) : ''}</Tag>}</td>
                     </tr>
                   );
                 })}
@@ -171,6 +172,7 @@ function DriverModal({ driver, all, onClose }: { driver: Driver | null; all: Dri
           )}
           <Field label="Tên Zalo (nếu khác tên thật)"><Input value={f.zaloName || ''} onChange={e => set('zaloName', e.target.value)} /></Field>
           {driver && <ZaloBinding driver={driver} isAdmin={isAdmin} onDone={onClose} />}
+          {driver && !resigned && <ExemptToggle driver={driver} isAdmin={isAdmin} onDone={onClose} />}
           {resigned && <div className="sm:col-span-2 rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-600">Đã nghỉ việc{(driver as any).resignedAt ? ' từ ' + dateVN(String((driver as any).resignedAt).slice(0, 10)) : ''}{(driver as any).resignedReason ? ': ' + (driver as any).resignedReason : ''}. Không hiện trong điểm danh và bot Zalo.</div>}
           <div className="sm:col-span-2"><Field label="Ghi chú"><Input value={f.generalNote || ''} onChange={e => set('generalNote', e.target.value)} /></Field></div>
         </div>
@@ -231,6 +233,36 @@ function ZaloBinding({ driver, isAdmin, onDone }: { driver: Driver; isAdmin: boo
   );
 }
 
+/** Danh sách "không làm thường xuyên": miễn điểm danh bắt buộc cho tới khi Quản trị bỏ ra. */
+function ExemptToggle({ driver, isAdmin, onDone }: { driver: Driver; isAdmin: boolean; onDone(): void }) {
+  const { api } = useSession();
+  const [busy, setBusy] = useState(false);
+  const on = !!driver.attendanceExempt;
+  async function toggle() {
+    let reason = '';
+    if (!on) {
+      const r = prompt(`Đưa ${driver.name} vào danh sách KHÔNG LÀM THƯỜNG XUYÊN?\nBot sẽ không nhắc lúc 8:30 và không khoá nhận đơn lúc 9:00. Khi tài xế điểm danh vẫn ghi nhận bình thường.\nLý do (có thể bỏ trống):`, '');
+      if (r === null) return;
+      reason = r.trim();
+    } else if (!confirm(`Bỏ ${driver.name} khỏi danh sách không làm thường xuyên?\nTừ ngày mai tài xế phải điểm danh / báo nghỉ trước 9:00 như mọi người.`)) return;
+    setBusy(true);
+    try { await api('/api/v2/driver-requests', { action: 'setExempt', driverId: driver.id, exempt: !on, reason }); onDone(); }
+    catch (e: any) { alert(e.message); } finally { setBusy(false); }
+  }
+  return (
+    <div className={`sm:col-span-2 rounded-lg px-3 py-2 text-sm flex flex-wrap items-center gap-2 ${on ? 'bg-amber-50 text-amber-900' : 'bg-slate-100 text-slate-600'}`}>
+      <div className="flex-1 min-w-48">
+        {on ? (
+          <>Không làm thường xuyên: <b className="font-medium">miễn điểm danh</b>{driver.exemptReason ? ` (${driver.exemptReason})` : ''}
+            <div className="text-xs text-amber-700">Không bị nhắc 8:30, không bị khoá 9:00. {driver.exemptBy ? `${driver.exemptBy} thêm` : ''}{driver.exemptAt ? ` ngày ${dateVN(String(driver.exemptAt).slice(0, 10))}` : ''}.</div></>
+        ) : (
+          <>Đang phải điểm danh / báo nghỉ hằng ngày trước 9:00.</>
+        )}
+      </div>
+      {isAdmin && <Btn variant="outline" className={on ? '' : '!text-amber-700'} disabled={busy} onClick={toggle}>{busy ? 'Đang lưu…' : on ? 'Bỏ khỏi danh sách' : 'Không làm thường xuyên'}</Btn>}
+    </div>
+  );
+}
 function History({ driverId }: { driverId: string }) {
   const { rows, ready } = useDriverAttendance(driverId);
   const list = [...rows].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 60);

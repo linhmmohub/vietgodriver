@@ -17,8 +17,8 @@ function DayParts({ active, byDriver, nowMin }: { active: Driver[]; byDriver: Ma
   return (
     <div className="grid md:grid-cols-3 gap-3 mb-6">
       {DAY_PARTS.map(part => {
-        const groups: Record<DayPartState, { d: Driver; a?: Attendance }[]> = { online: [], leave: [], missing: [], other: [] };
-        active.forEach(d => { const a = byDriver.get(d.id); groups[dayPartState(a, part)].push({ d, a }); });
+        const groups: Record<DayPartState | 'exempt', { d: Driver; a?: Attendance }[]> = { online: [], leave: [], missing: [], other: [], exempt: [] };
+        active.forEach(d => { const a = byDriver.get(d.id); const s = dayPartState(a, part); groups[s === 'missing' && d.attendanceExempt ? 'exempt' : s].push({ d, a }); });
         const isNow = nowMin >= part.from && nowMin < part.to;
         const pad = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
         return (
@@ -62,6 +62,9 @@ function DayParts({ active, byDriver, nowMin }: { active: Driver[]; byDriver: Ma
                   </ul>
                 </section>
               )}
+              {groups.exempt.length > 0 && (
+                <div className="text-xs text-slate-500">Không làm thường xuyên (không cần nhắc): {groups.exempt.map(x => x.d.name).join(', ')}</div>
+              )}
               {groups.other.length > 0 && (
                 <div className="text-xs text-slate-500">Đã điểm danh nhưng không làm buổi này: {groups.other.map(x => x.d.name).join(', ')}</div>
               )}
@@ -85,7 +88,8 @@ export default function Dashboard() {
   const active = useMemo(() => drivers.rows.filter(isActiveDriver), [drivers.rows]);
   const byDriver = useMemo(() => new Map(att.rows.map(a => [a.driverId, a])), [att.rows]);
   const count = (s: Attendance['status']) => att.rows.filter(a => a.status === s && active.some(d => d.id === a.driverId)).length;
-  const missing = active.filter(d => !byDriver.get(d.id) || byDriver.get(d.id)!.status === 'absent');
+  const missing = active.filter(d => !d.attendanceExempt && (!byDriver.get(d.id) || byDriver.get(d.id)!.status === 'absent'));
+  const exemptIdle = active.filter(d => d.attendanceExempt && (!byDriver.get(d.id) || byDriver.get(d.id)!.status === 'absent'));
   const locked = att.rows.filter(a => a.dispatchLocked);
   const feed = [...events.rows].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)).slice(0, 40);
   const tomorrowCount = tomorrow.rows.filter(a => a.status === 'on_duty' || a.status === 'standby').length;
@@ -127,6 +131,7 @@ export default function Dashboard() {
           </Card>
           <Card>
             <div className="px-4 py-3 border-b border-slate-200"><h2 className="font-medium text-slate-900">Chưa điểm danh ({missing.length})</h2></div>
+            {exemptIdle.length > 0 && <div className="px-4 pt-2 text-xs text-slate-500">Không làm thường xuyên, không tính: {exemptIdle.map(d => d.name).join(', ')}</div>}
             {missing.length === 0 ? <Empty>Tất cả đã điểm danh.</Empty> : (
               <div className="p-3 flex flex-wrap gap-2">
                 {missing.map(d => <span key={d.id} className="rounded-lg bg-slate-100 px-2.5 py-1 text-sm">{d.name} <span className="text-slate-400 num">{attendanceCode(d)}</span></span>)}
