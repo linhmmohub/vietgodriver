@@ -18,8 +18,23 @@ export async function activeDriversForBot(db: Firestore) {
 
 /** Tài xế đã nghỉ / thu hồi / chưa duyệt: bot phải ẩn khỏi điểm danh (không xoá). */
 export async function inactiveDriversForBot(db: Firestore) {
+  return inactiveOf(await loadDrivers(db));
+}
+const inactiveOf = (all: Driver[]) =>
+  all.filter(d => d.name && !isActiveDriver(d)).map(d => ({ id: d.id, name: d.name, phone: String(d.phone || '').replace(/\D/g, ''), reason: d.isRevoked ? 'revoked' : d.approvalStatus === 'pending' ? 'pending' : 'resigned' }));
+
+/** Mốc thay đổi mới nhất của danh sách tài xế (1 lượt đọc). Mọi chỗ ghi hồ sơ tài xế đều đặt updatedAt. */
+export async function driversVersion(db: Firestore): Promise<string> {
+  const snap = await db.collection(COL.drivers).orderBy('updatedAt', 'desc').limit(1).get();
+  return snap.empty ? '' : String(snap.docs[0].get('updatedAt') || '');
+}
+
+/** Cả danh sách cho bot, đọc Firestore 1 lần (trước đây đọc 2 lần), kèm mốc thay đổi. */
+export async function driversForBot(db: Firestore) {
   const all = await loadDrivers(db);
-  return all.filter(d => d.name && !isActiveDriver(d)).map(d => ({ id: d.id, name: d.name, phone: String(d.phone || '').replace(/\D/g, ''), reason: d.isRevoked ? 'revoked' : d.approvalStatus === 'pending' ? 'pending' : 'resigned' }));
+  const data = all.filter(isActiveDriver).map(driverForBot).sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+  const version = all.reduce((m, d) => (d.updatedAt && d.updatedAt > m ? d.updatedAt : m), '');
+  return { data, count: data.length, inactive: inactiveOf(all), version };
 }
 
 const BOT_FIELDS: (keyof Attendance)[] = [
@@ -39,6 +54,7 @@ export type SyncResult = { id: string; result: 'written' | 'unchanged' | 'no_dri
 export async function syncBotRecords(db: Firestore, records: BotRecord[], now = new Date()): Promise<SyncResult[]> {
   if (!Array.isArray(records)) throw new HttpError(400, 'records_required');
   if (records.length > 500) throw new HttpError(413, 'too_many_records');
+  if (!records.length) return []; // lượt báo "còn sống": không đọc danh sách tài xế (tiết kiệm hạn mức)
   const drivers = await loadDrivers(db);
   const nowIso = now.toISOString();
   const results: SyncResult[] = [];
@@ -149,7 +165,7 @@ export async function applyZaloEvents(db: Firestore, events: ZaloEvent[], now = 
       if (!other.empty && other.docs[0].id !== driver.id) {
         return { result: 'conflict' as const, boundTo: uid, boundDriverName: String(other.docs[0].get('name') || '') };
       }
-      tx.set(ref, { zaloUserId: uid, zaloBoundName: zaloName, zaloBoundAt: at }, { merge: true });
+      tx.set(ref, { zaloUserId: uid, zaloBoundName: zaloName, zaloBoundAt: at, updatedAt: nowIso }, { merge: true });
       const e: AttendanceEvent = {
         id: `zbind_${id}`, driverId: driver.id, driverCode: driver.code || '', driverName: driver.name, date,
         eventType: 'zalo_bound', occurredAt: at, recordedBy: 'bot', actor: zaloName || 'Zalo',
@@ -220,8 +236,12 @@ export async function unbindZalo(db: Firestore, who: { uid: string; name: string
 export async function webChangesSince(db: Firestore, sinceIso: string, now = new Date()) {
   const today = vnToday(now);
   const dates = [addDays(today, -1), today, addDays(today, 1)];
-  const snap = await db.collection(COL.attendance).where('date', 'in', dates).get();
+  // Có mốc lần trước: chỉ đọc bản ghi đổi sau mốc đó (trước đây đọc lại cả 3 ngày mỗi phút => hết hạn mức Firebase)
+  const snap = sinceIso && !Number.isNaN(Date.parse(sinceIso))
+    ? await db.collection(COL.attendance).where('updatedAt', '>', sinceIso).limit(500).get()
+    : await db.collection(COL.attendance).where('date', 'in', dates).get();
   return snap.docs
+    .filter(d => dates.includes(String(d.get('date') || '')))
     .map(d => d.data() as Attendance)
     .filter(a => a.updatedBy && a.updatedBy !== 'bot' && (!sinceIso || a.updatedAt > sinceIso))
     .map(a => ({
