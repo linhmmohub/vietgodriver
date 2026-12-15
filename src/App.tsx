@@ -95,7 +95,7 @@ function Shell() {
 function Login() {
   const { login } = useSession();
   const [u, setU] = useState(''); const [p, setP] = useState('');
-  const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(() => { const k = sessionStorage.getItem('kicked'); sessionStorage.removeItem('kicked'); return k; }); const [busy, setBusy] = useState(false);
   async function submit(e: FormEvent) {
     e.preventDefault(); setBusy(true); setErr(null);
     try { await login(u, p); } catch (x: any) { setErr(x.message); } finally { setBusy(false); }

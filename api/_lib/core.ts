@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import {
   COL, type Attendance, type AttendanceEvent, type BotRecord, type Driver, type Role,
@@ -277,8 +277,10 @@ export async function login(db: Firestore, username: string, password: string, n
       mustChangePassword: WEAK_DEFAULTS.has(password) || password.length < 8, createdAt: now.toISOString(),
     };
     await users.doc(user.id).set(user);
-  } else if (!user.isActive || !verifyPassword(password, user.passwordHash)) {
+  } else if (!verifyPassword(password, user.passwordHash)) {
     throw new HttpError(401, 'bad_credentials', 'Sai tên đăng nhập hoặc mật khẩu.');
+  } else if (user.isActive === false) {
+    throw new HttpError(403, 'account_locked', 'Tài khoản đã bị khoá. Liên hệ quản trị để mở lại.');
   }
   await users.doc(user.id).update({ lastLogin: now.toISOString() });
   return user;
@@ -356,6 +358,7 @@ export async function upsertUser(db: Firestore, body: any, now = new Date(), who
       return { id };
     }
     const cur = snap.data() as OpsUser;
+    if (cur.role === 'admin' && who && id !== who.uid && (!isActive || role !== 'admin')) throw new HttpError(403, 'managers_only', 'Không khoá hoặc hạ quyền tài khoản Quản trị khác.');
     const patch: Record<string, unknown> = { username, role, displayName, isActive };
     if (body.password) {
       // Chỉ đặt lại mật khẩu cho tài khoản Quản lý; Quản trị tự đổi mật khẩu của mình ở mục "Đổi mật khẩu của tôi".
@@ -387,6 +390,61 @@ export async function upsertUser(db: Firestore, body: any, now = new Date(), who
   await ref.set(user);
   await auditUser(db, who, 'Thêm tài khoản', `${who?.name} thêm tài khoản ${displayName} (${username}), quyền ${role === 'admin' ? 'Quản trị' : 'Quản lý'}`, displayName, now);
   return { id: ref.id };
+}
+
+type Who = { uid: string; name: string; role: Role };
+
+/** Đọc tài khoản đích (ops_users, hoặc tài khoản web cũ chưa chuyển) và chỉ cho thao tác với tài khoản Quản lý, không phải chính mình. */
+async function managerTarget(db: Firestore, who: Who, id: string) {
+  if (!id) throw new HttpError(400, 'missing_id');
+  if (id === who.uid) throw new HttpError(400, 'self_lockout', 'Không tự khoá hoặc tự xoá tài khoản đang đăng nhập.');
+  const ref = db.collection(COL.users).doc(id);
+  const snap = await ref.get();
+  if (snap.exists) {
+    const u = snap.data() as OpsUser;
+    if (u.role !== 'manager') throw new HttpError(403, 'managers_only', 'Chỉ khoá hoặc xoá được tài khoản Quản lý.');
+    return { ref, exists: true as const, username: normUser(u.username), displayName: u.displayName || u.username, isActive: u.isActive !== false };
+  }
+  const legacy = await db.collection(COL.legacyUsers).doc(id).get();
+  if (!legacy.exists) throw new HttpError(404, 'not_found', 'Không tìm thấy tài khoản.');
+  const L = legacy.data() as any;
+  if (L.role === 'super_admin') throw new HttpError(403, 'managers_only', 'Chỉ khoá hoặc xoá được tài khoản Quản lý.');
+  const username = normUser(L.username);
+  return { ref, exists: false as const, username, displayName: L.displayName || username, isActive: L.isActive !== false };
+}
+
+/**
+ * Khoá / mở khoá đăng nhập tài khoản Quản lý. Tài khoản web cũ chưa chuyển: tạo bản ghi ops_users đã khoá,
+ * mật khẩu ngẫu nhiên không ai biết (đăng nhập luôn tìm ops_users trước nên mật khẩu web cũ hết dùng).
+ * revoke: thu hồi phiên đăng nhập đang mở (Firebase), truyền từ ngoài để dễ kiểm thử.
+ */
+export async function setUserLocked(db: Firestore, who: Who, id: string, locked: boolean, revoke: (uid: string) => Promise<void>, now = new Date()) {
+  const t = await managerTarget(db, who, id);
+  const stamp = locked ? { lockedAt: now.toISOString(), lockedBy: who.name } : { unlockedAt: now.toISOString(), unlockedBy: who.name };
+  if (t.exists) await t.ref.update({ isActive: !locked, ...stamp });
+  else {
+    if (!locked) throw new HttpError(400, 'legacy_unlock', 'Tài khoản web cũ chưa khoá. Muốn cấp quyền vào web mới thì bấm "Đặt lại mật khẩu".');
+    const user: OpsUser = { id, username: t.username, displayName: t.displayName, role: 'manager', passwordHash: hashPassword(randomUUID() + randomUUID()), isActive: false, mustChangePassword: true, createdAt: now.toISOString() };
+    await t.ref.set({ ...user, migratedFromLegacy: true, ...stamp });
+  }
+  if (locked) await revoke(id).catch(() => undefined);
+  await auditUser(db, who, locked ? 'Khoá tài khoản' : 'Mở khoá tài khoản', `${who.name} ${locked ? 'khoá' : 'mở khoá'} đăng nhập tài khoản ${t.displayName} (${t.username})`, t.displayName, now);
+  return { id, isActive: !locked };
+}
+
+/** Xoá hẳn tài khoản Quản lý: bản ghi ops_users + mọi bản ghi web cũ cùng tên đăng nhập (để không bị tạo lại khi đăng nhập), thu hồi phiên. */
+export async function deleteManagerUser(db: Firestore, who: Who, id: string, confirmUsername: string, removeAuth: (uid: string) => Promise<void>, now = new Date()) {
+  const t = await managerTarget(db, who, id);
+  if (normUser(confirmUsername) !== t.username) throw new HttpError(400, 'confirm_mismatch', 'Gõ đúng tên đăng nhập để xác nhận xoá.');
+  if (t.exists) await t.ref.delete();
+  const legacyCol = db.collection(COL.legacyUsers);
+  const sameName = await legacyCol.where('username', '==', t.username).get();
+  const ids = new Set([...sameName.docs.map(d => d.id)]);
+  if ((await legacyCol.doc(id).get()).exists) ids.add(id);
+  for (const lid of ids) await legacyCol.doc(lid).delete();
+  await removeAuth(id).catch(() => undefined);
+  await auditUser(db, who, 'Xoá tài khoản', `${who.name} xoá tài khoản Quản lý ${t.displayName} (${t.username})`, t.displayName, now);
+  return { id, deleted: true };
 }
 
 /** Kiểm tra tài khoản còn hoạt động và lấy quyền mới nhất (quyền / khoá đổi có hiệu lực ngay, không chờ đăng nhập lại). */

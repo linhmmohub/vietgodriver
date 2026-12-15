@@ -48,6 +48,26 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return data as T;
   }
 
+  // Tài khoản bị Quản trị khoá / xoá: hỏi máy chủ mỗi phút và khi quay lại tab; bị từ chối (401) thì đăng xuất ngay.
+  useEffect(() => {
+    if (!me) return;
+    let stop = false;
+    const check = async () => {
+      const token = await auth.currentUser?.getIdToken().catch(() => null);
+      if (!token) { if (!stop) { sessionStorage.setItem('kicked', 'Phiên đăng nhập đã hết. Đăng nhập lại.'); await signOut(auth); } return; }
+      const res = await fetch('/api/v2/auth/password', { headers: { Authorization: 'Bearer ' + token } }).catch(() => null);
+      if (!stop && res && res.status === 401) {
+        sessionStorage.setItem('kicked', 'Tài khoản đã bị khoá hoặc bị xoá. Liên hệ quản trị.');
+        await signOut(auth);
+      }
+    };
+    check();
+    const t = setInterval(check, 60_000);
+    const onVis = () => { if (document.visibilityState === 'visible') check(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { stop = true; clearInterval(t); document.removeEventListener('visibilitychange', onVis); };
+  }, [me?.uid]);
+
   async function login(username: string, password: string) {
     const out = await api<{ token: string; user: { id: string; mustChangePassword: boolean } }>('/api/v2/auth/login', { username, password });
     if (out.user.mustChangePassword) sessionStorage.setItem('mustChange:' + out.user.id, '1');

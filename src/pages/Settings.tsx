@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Plus, KeyRound, Pencil } from 'lucide-react';
+import { Plus, KeyRound, Pencil, Lock, LockOpen, Trash2 } from 'lucide-react';
 import { useSession } from '../lib/session';
 import { useBotStatus } from '../lib/data';
 import { Card, PageHeader, Btn, Field, Input, Select, Modal, Tag, ErrorBox, timeVN, dateVN } from '../components/ui';
@@ -71,12 +71,20 @@ function UsersCard() {
   const [users, setUsers] = useState<U[]>([]);
   const [edit, setEdit] = useState<Partial<U> & { password?: string } | null>(null);
   const [reset, setReset] = useState<U | null>(null);
+  const [del, setDel] = useState<U | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const load = () => api<{ users: U[] }>('/api/v2/users').then(r => setUsers(r.users)).catch(e => setErr(e.message));
   useEffect(() => { load(); }, []);
   async function save() {
     setErr(null);
     try { await api('/api/v2/users', edit); setEdit(null); load(); } catch (x: any) { setErr(x.message); }
+  }
+  async function toggleLock(u: U) {
+    const locking = !!u.legacy || u.isActive;
+    if (locking && !confirm(`Khoá tài khoản ${u.displayName} (${u.username})?\nNgười này sẽ bị đăng xuất và không đăng nhập được nữa cho tới khi mở khoá.`)) return;
+    setErr(null); setBusyId(u.id);
+    try { await api('/api/v2/users', { action: locking ? 'lock' : 'unlock', id: u.id }); load(); } catch (x: any) { setErr(x.message); } finally { setBusyId(null); }
   }
   return (
     <Card>
@@ -95,13 +103,16 @@ function UsersCard() {
               {u.legacy ? <Tag tone="amber">Chưa đăng nhập web mới</Tag> : u.isActive ? <Tag tone="emerald">Hoạt động</Tag> : <Tag tone="rose">Đã khoá</Tag>}
             </div>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {u.role === 'manager' && <Btn variant="outline" onClick={() => { setErr(null); setReset(u); }}><KeyRound size={14} />Đặt lại mật khẩu</Btn>}
             {!u.legacy && u.role === 'manager' && <Btn variant="ghost" onClick={() => { setErr(null); setEdit(u); }}><Pencil size={14} />Sửa</Btn>}
+            {u.role === 'manager' && u.id !== me?.uid && <Btn variant="outline" disabled={busyId === u.id} className={!u.legacy && !u.isActive ? '!text-emerald-700' : '!text-amber-700'} onClick={() => toggleLock(u)}>{!u.legacy && !u.isActive ? <><LockOpen size={14} />Mở khoá</> : <><Lock size={14} />Khoá</>}</Btn>}
+            {u.role === 'manager' && u.id !== me?.uid && <Btn variant="outline" className="!text-rose-600" onClick={() => { setErr(null); setDel(u); }}><Trash2 size={14} />Xoá</Btn>}
           </div>
         </li>
       ))}</ul>
-      <p className="px-4 py-3 text-xs text-slate-500">Quản trị: toàn quyền, quản lý tài khoản, xoá được hồ sơ và khoản chi, đánh dấu "không làm thường xuyên". Quản lý: xem Tổng quan và Điểm danh hằng ngày, thêm/sửa tài xế, sửa điểm danh, thu chi; không xoá được, không quản lý tài khoản. Chỉ đặt lại được mật khẩu cho tài khoản Quản lý; Quản trị tự đổi mật khẩu ở mục "Đổi mật khẩu của tôi". Tài khoản web cũ: bấm "Đặt lại mật khẩu" là chuyển sang web mới ngay.</p>
+      <p className="px-4 py-3 text-xs text-slate-500">Quản trị: toàn quyền, quản lý tài khoản, xoá được hồ sơ và khoản chi, đánh dấu "không làm thường xuyên". Quản lý: xem Tổng quan và Điểm danh hằng ngày, thêm/sửa tài xế, sửa điểm danh, thu chi; không xoá được, không quản lý tài khoản. Chỉ đặt lại được mật khẩu cho tài khoản Quản lý; Quản trị tự đổi mật khẩu ở mục "Đổi mật khẩu của tôi". Khoá: người đó bị đăng xuất ngay (trong vòng 1 phút) và không đăng nhập được, mở khoá lại được. Xoá: mất hẳn tài khoản, không khôi phục được. Chỉ khoá / xoá được tài khoản Quản lý. Tài khoản web cũ: bấm "Đặt lại mật khẩu" là chuyển sang web mới ngay.</p>
+      {del && <DeleteUserModal user={del} onClose={() => setDel(null)} onDone={() => { setDel(null); load(); }} />}
       {reset && <ResetPasswordModal user={reset} onClose={() => setReset(null)} onDone={load} />}
       {edit && (
         <Modal title={edit.id ? 'Sửa tài khoản' : 'Thêm tài khoản'} onClose={() => setEdit(null)} footer={<><Btn variant="ghost" onClick={() => setEdit(null)}>Huỷ</Btn><Btn onClick={save}>Lưu</Btn></>}>
@@ -111,8 +122,7 @@ function UsersCard() {
             <Field label="Tên đăng nhập"><Input value={edit.username || ''} onChange={e => setEdit({ ...edit, username: e.target.value.toLowerCase() })} /></Field>
             <Field label="Quyền"><Select value={edit.role} disabled={edit.id === me?.uid} onChange={e => setEdit({ ...edit, role: e.target.value as U['role'] })}><option value="manager">Quản lý</option><option value="admin">Quản trị</option></Select></Field>
             {!edit.id && <Field label="Mật khẩu ban đầu (ít nhất 8 ký tự)" hint="Người dùng sẽ phải đổi mật khẩu ở lần đăng nhập đầu."><Input type="text" value={edit.password || ''} onChange={e => setEdit({ ...edit, password: e.target.value })} autoComplete="new-password" /></Field>}
-            {edit.id && edit.id !== me?.uid && <label className="flex items-center gap-2 text-sm min-h-10"><input type="checkbox" className="size-5" checked={edit.isActive !== false} onChange={e => setEdit({ ...edit, isActive: e.target.checked })} />Cho phép đăng nhập</label>}
-            {edit.id && <p className="text-xs text-slate-500">Đổi mật khẩu: dùng nút "Đặt lại mật khẩu" ở danh sách.</p>}
+            {edit.id && <p className="text-xs text-slate-500">Đổi mật khẩu, khoá, xoá: dùng các nút ở danh sách.</p>}
           </div>
         </Modal>
       )}
@@ -148,10 +158,30 @@ function ResetPasswordModal({ user, onClose, onDone }: { user: U; onClose: () =>
         <div className="space-y-3">
           {user.legacy && <p className="text-sm rounded-lg bg-amber-50 text-amber-800 px-3 py-2">Tài khoản từ web cũ, chưa đăng nhập web mới. Đặt mật khẩu ở đây là chuyển sang web mới luôn; mật khẩu cũ không dùng được nữa.</p>}
           <Field label="Mật khẩu mới (ít nhất 8 ký tự)" hint="Đã tạo sẵn mật khẩu tạm, có thể sửa. Người dùng phải đổi ở lần đăng nhập tiếp theo.">
-            <div className="flex gap-2"><Input type="text" value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" className="num" /><Btn variant="outline" onClick={() => setPw(tempPassword())}>Tạo khác</Btn></div>
+            <div className="flex flex-wrap gap-2"><Input type="text" value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" className="num" /><Btn variant="outline" onClick={() => setPw(tempPassword())}>Tạo khác</Btn></div>
           </Field>
         </div>
       )}
+    </Modal>
+  );
+}
+function DeleteUserModal({ user, onClose, onDone }: { user: U; onClose: () => void; onDone: () => void }) {
+  const { api } = useSession();
+  const [typed, setTyped] = useState('');
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function go() {
+    setErr(null); setBusy(true);
+    try { await api('/api/v2/users', { action: 'delete', id: user.id, confirmUsername: typed }); onDone(); } catch (x: any) { setErr(x.message); } finally { setBusy(false); }
+  }
+  return (
+    <Modal title={`Xoá tài khoản · ${user.displayName}`} onClose={onClose}
+      footer={<><Btn variant="ghost" onClick={onClose}>Huỷ</Btn><Btn variant="danger" onClick={go} disabled={busy || typed.trim().toLowerCase() !== user.username}>{busy ? 'Đang xoá…' : 'Xoá hẳn'}</Btn></>}>
+      <ErrorBox error={err} />
+      <div className="space-y-3 text-sm">
+        <p className="rounded-lg bg-rose-50 text-rose-800 px-3 py-2">Xoá hẳn tài khoản <b>{user.username}</b>, kể cả bản ở web cũ. Người này bị đăng xuất và không đăng nhập lại được. <b>Không khôi phục được</b>; muốn cho vào lại phải tạo tài khoản mới. Nếu chỉ tạm ngừng, hãy dùng nút <b>Khoá</b>.</p>
+        <Field label={`Gõ "${user.username}" để xác nhận`}><Input value={typed} onChange={e => setTyped(e.target.value)} autoComplete="off" autoCapitalize="none" /></Field>
+      </div>
     </Modal>
   );
 }
