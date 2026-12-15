@@ -20,7 +20,7 @@ export default function SettingsPage() {
 
 function BotCard() {
   const s = useBotStatus();
-  const ok = s?.lastSeenAt && Date.now() - Date.parse(s.lastSeenAt) < 3 * 60_000;
+  const ok = s?.lastSeenAt && Date.now() - Date.parse(s.lastSeenAt) < 8 * 60_000;
   return (
     <Card className="p-4">
       <h2 className="font-medium mb-3">Kết nối bot Zalo</h2>

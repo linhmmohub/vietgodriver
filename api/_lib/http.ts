@@ -15,6 +15,8 @@ export type Res = {
   end(): void;
 };
 
+export const QUOTA_MSG = 'Hệ thống dữ liệu đã dùng hết hạn mức miễn phí trong ngày. Web sẽ dùng lại được sau 15:00 (giờ VN). Bot Zalo vẫn điểm danh bình thường và sẽ tự gửi bù.';
+
 export class HttpError extends Error {
   constructor(public status: number, public code: string, message?: string) { super(message || code); }
 }
@@ -83,8 +85,15 @@ export function handler(methods: string[], fn: (req: Req, res: Res) => Promise<u
       if (out !== undefined) res.status(200).json(out);
     } catch (e: any) {
       if (e instanceof HttpError) { res.status(e.status).json({ error: e.code, message: e.message }); return; }
+      const msg = String(e?.message || '');
+      if (/RESOURCE_EXHAUSTED|Quota exceeded/i.test(msg) || e?.code === 8) {
+        res.status(503).json({ error: 'quota_exceeded', message: QUOTA_MSG }); return;
+      }
+      if (/DEADLINE_EXCEEDED|UNAVAILABLE|ECONNRESET|ETIMEDOUT/i.test(msg)) {
+        res.status(503).json({ error: 'unavailable', message: 'Hệ thống dữ liệu đang chậm hoặc mất kết nối. Thử lại sau ít phút.' }); return;
+      }
       console.error('[api]', e);
-      res.status(500).json({ error: 'server_error', message: e?.message || 'Lỗi máy chủ' });
+      res.status(500).json({ error: 'server_error', message: 'Lỗi máy chủ, thử lại sau. (' + msg.slice(0, 120) + ')' });
     }
   };
 }

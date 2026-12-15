@@ -3,43 +3,75 @@ import {
   collection, doc, onSnapshot, query, where, setDoc, updateDoc, deleteDoc, addDoc,
 } from 'firebase/firestore';
 import { db } from './firebase';
+import { friendlyError } from './errors';
 import {
   COL, type Attendance, type AttendanceEvent, type Driver, type Expense, type DayStatus, attendanceDocId, digits, ZALO_BIND_FIELDS, EXEMPT_FIELDS,
 } from '../../shared/model';
 import type { Me } from './session';
 
-function useCollection<T>(make: () => ReturnType<typeof query> | ReturnType<typeof collection> | null, deps: unknown[]) {
-  const [rows, setRows] = useState<T[]>([]);
-  const [ready, setReady] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    const ref = make();
-    if (!ref) return;
-    setReady(false);
-    return onSnapshot(ref as any, (snap: any) => {
-      setRows(snap.docs.map((d: any) => ({ ...d.data(), id: d.id })));
-      setReady(true); setError(null);
-    }, (e: any) => { setError(e.message); setReady(true); });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
-  return { rows, ready, error };
+/**
+ * Lắng nghe Firestore DÙNG CHUNG: cùng một truy vấn chỉ mở 1 kết nối cho cả web (nhiều trang / nhiều thành phần),
+ * và giữ thêm 10 phút sau khi rời trang. Chuyển qua lại giữa các trang không phải đọc lại từ đầu
+ * (mỗi lần đọc lại cả danh sách tốn hạn mức miễn phí của Firebase).
+ */
+type Shared = { rows: any[]; ready: boolean; error: string | null; subs: Set<() => void>; unsub?: () => void; timer?: ReturnType<typeof setTimeout> };
+const shared = new Map<string, Shared>();
+const lastErrors = new Map<string, string>();
+const KEEP_MS = 10 * 60_000;
+
+function subscribeShared(key: string, make: () => any, onChange: () => void): () => void {
+  let s = shared.get(key);
+  if (!s) {
+    s = { rows: [], ready: false, error: null, subs: new Set() };
+    shared.set(key, s);
+    const entry = s;
+    entry.unsub = onSnapshot(make(), (snap: any) => {
+      entry.rows = snap.docs ? snap.docs.map((d: any) => ({ ...d.data(), id: d.id })) : (snap.exists() ? [{ ...snap.data(), id: snap.id }] : []);
+      entry.ready = true; entry.error = null; lastErrors.delete(key);
+      entry.subs.forEach(f => f());
+    }, (e: any) => {
+      entry.error = friendlyError(e); entry.ready = true; lastErrors.set(key, entry.error);
+      entry.subs.forEach(f => f());
+      // lỗi (hết hạn mức, mất quyền): bỏ kết nối để lần sau mở lại được
+      entry.unsub?.(); shared.delete(key);
+    });
+  }
+  const entry = s;
+  if (entry.timer) { clearTimeout(entry.timer); entry.timer = undefined; }
+  entry.subs.add(onChange);
+  return () => {
+    entry.subs.delete(onChange);
+    if (!entry.subs.size && shared.get(key) === entry) {
+      entry.timer = setTimeout(() => { if (!entry.subs.size) { entry.unsub?.(); shared.delete(key); } }, KEEP_MS);
+    }
+  };
 }
 
-export const useDrivers = () => useCollection<Driver>(() => collection(db, COL.drivers), []);
+function useShared<T>(key: string | null, make: () => any) {
+  const [, force] = useState(0);
+  useEffect(() => {
+    if (!key) return;
+    return subscribeShared(key, make, () => force(n => n + 1));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  const s = key ? shared.get(key) : undefined;
+  return { rows: (s?.rows || []) as T[], ready: key ? (!!s?.ready || lastErrors.has(key)) : true, error: s?.error ?? (key ? lastErrors.get(key) ?? null : null) };
+}
+
+export const useDrivers = () => useShared<Driver>('drivers', () => collection(db, COL.drivers));
 export const useAttendance = (date: string) =>
-  useCollection<Attendance>(() => query(collection(db, COL.attendance), where('date', '==', date)), [date]);
+  useShared<Attendance>(`att:${date}`, () => query(collection(db, COL.attendance), where('date', '==', date)));
 export const useAttendanceRange = (dates: string[]) =>
-  useCollection<Attendance>(() => dates.length ? query(collection(db, COL.attendance), where('date', 'in', dates.slice(0, 30))) : null, [dates.join()]);
+  useShared<Attendance>(dates.length ? `attr:${dates.slice(0, 30).join()}` : null, () => query(collection(db, COL.attendance), where('date', 'in', dates.slice(0, 30))));
 export const useEvents = (date: string) =>
-  useCollection<AttendanceEvent>(() => query(collection(db, COL.events), where('date', '==', date)), [date]);
+  useShared<AttendanceEvent>(`ev:${date}`, () => query(collection(db, COL.events), where('date', '==', date)));
 export const useDriverAttendance = (driverId: string) =>
-  useCollection<Attendance>(() => query(collection(db, COL.attendance), where('driverId', '==', driverId)), [driverId]);
-export const useExpenses = () => useCollection<Expense>(() => collection(db, COL.expenses), []);
+  useShared<Attendance>(driverId ? `attd:${driverId}` : null, () => query(collection(db, COL.attendance), where('driverId', '==', driverId)));
+export const useExpenses = () => useShared<Expense>('expenses', () => collection(db, COL.expenses));
 
 export function useBotStatus() {
-  const [s, setS] = useState<any>(null);
-  useEffect(() => onSnapshot(doc(db, COL.botStatus, 'main'), d => setS(d.exists() ? d.data() : null), () => setS(null)), []);
-  return s;
+  const { rows, ready } = useShared<any>('bot_status', () => doc(db, COL.botStatus, 'main'));
+  return ready ? rows[0] || null : null;
 }
 
 const nowIso = () => new Date().toISOString();

@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { LayoutDashboard, Users, CalendarCheck, Shirt, Wallet, Settings as Cog, LogOut, Bot, ClipboardCheck } from 'lucide-react';
 import { SessionProvider, useSession } from './lib/session';
-import { useBotStatus } from './lib/data';
+import { useBotStatus, useDrivers } from './lib/data';
 import { Btn, Field, Input, Card, ErrorBox } from './components/ui';
 import Dashboard from './pages/Dashboard';
 import Drivers from './pages/Drivers';
@@ -30,13 +30,17 @@ function useHash() {
 function BotBadge() {
   const s = useBotStatus();
   const ageMin = s?.lastSeenAt ? (Date.now() - Date.parse(s.lastSeenAt)) / 60000 : Infinity;
-  const ok = ageMin < 3;
+  const ok = ageMin < 8; // bot báo 3 phút/lần
+  const dataErr = useDrivers().error;
   return (
-    <div className={`flex items-center gap-2 rounded-lg px-3 py-2 text-xs ${ok ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`} title={s?.lastError || ''}>
-      <Bot size={14} />
-      <span className={`h-2 w-2 rounded-full ${ok ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
-      {ok ? 'Bot Zalo đang kết nối' : s?.lastSeenAt ? `Bot mất kết nối ${Math.round(ageMin)} phút` : 'Bot chưa kết nối'}
-    </div>
+    <>
+      <div className={`flex items-center gap-2 rounded-lg px-3 py-2 text-xs ${ok ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`} title={s?.lastError || ''}>
+        <Bot size={14} />
+        <span className={`h-2 w-2 rounded-full ${ok ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
+        {ok ? 'Bot Zalo đang kết nối' : s?.lastSeenAt ? `Bot mất kết nối ${Math.round(ageMin)} phút` : 'Bot chưa kết nối'}
+      </div>
+      {dataErr && <div className="mt-2 rounded-lg bg-amber-50 text-amber-800 px-3 py-2 text-xs">{dataErr} <button className="underline ml-1" onClick={() => location.reload()}>Tải lại</button></div>}
+    </>
   );
 }
 

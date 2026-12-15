@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { onAuthStateChanged, signInWithCustomToken, signOut, type User } from 'firebase/auth';
 import { auth } from './firebase';
+import { friendlyError } from './errors';
 import type { Role } from '../../shared/model';
 
 export interface Me { uid: string; name: string; role: Role; mustChangePassword: boolean }
@@ -38,13 +39,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   async function api<T>(path: string, body?: unknown, method?: string): Promise<T> {
     const token = await auth.currentUser?.getIdToken();
-    const res = await fetch(path, {
-      method: method || (body === undefined ? 'GET' : 'POST'),
-      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    let res: Response;
+    try {
+      res = await fetch(path, {
+        method: method || (body === undefined ? 'GET' : 'POST'),
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch (e) { throw new Error(friendlyError(e)); }
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.message || data.error || 'Lỗi ' + res.status);
+    if (!res.ok) throw new Error(friendlyError(data.message || data.error || 'Lỗi ' + res.status));
     return data as T;
   }
 
@@ -62,7 +66,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
     };
     check();
-    const t = setInterval(check, 60_000);
+    const t = setInterval(check, 5 * 60_000); // 5 phút/lần (tiết kiệm hạn mức Firebase)
     const onVis = () => { if (document.visibilityState === 'visible') check(); };
     document.addEventListener('visibilitychange', onVis);
     return () => { stop = true; clearInterval(t); document.removeEventListener('visibilitychange', onVis); };
@@ -71,7 +75,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   async function login(username: string, password: string) {
     const out = await api<{ token: string; user: { id: string; mustChangePassword: boolean } }>('/api/v2/auth/login', { username, password });
     if (out.user.mustChangePassword) sessionStorage.setItem('mustChange:' + out.user.id, '1');
-    const cred = await signInWithCustomToken(auth, out.token);
+    const cred = await signInWithCustomToken(auth, out.token).catch(e => { throw new Error(friendlyError(e)); });
     setMe(await toMe(cred.user));
   }
 

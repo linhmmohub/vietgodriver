@@ -11,6 +11,15 @@ export async function loadDrivers(db: Firestore): Promise<Driver[]> {
   return snap.docs.map(d => ({ ...(d.data() as Driver), id: d.id }));
 }
 
+/** Danh sách tài xế giữ tạm 2 phút trong máy chủ web (bot gửi điểm danh liên tục, không cần đọc lại cả danh sách mỗi lần). */
+let driversCache: { at: number; list: Driver[] } | null = null;
+async function loadDriversCached(db: Firestore, maxAgeMs = 120_000): Promise<Driver[]> {
+  if (driversCache && Date.now() - driversCache.at < maxAgeMs) return driversCache.list;
+  const list = await loadDrivers(db);
+  driversCache = { at: Date.now(), list };
+  return list;
+}
+
 export async function activeDriversForBot(db: Firestore) {
   const all = await loadDrivers(db);
   return all.filter(isActiveDriver).map(driverForBot).sort((a, b) => a.name.localeCompare(b.name, 'vi'));
@@ -32,6 +41,7 @@ export async function driversVersion(db: Firestore): Promise<string> {
 /** Cả danh sách cho bot, đọc Firestore 1 lần (trước đây đọc 2 lần), kèm mốc thay đổi. */
 export async function driversForBot(db: Firestore) {
   const all = await loadDrivers(db);
+  driversCache = { at: Date.now(), list: all };
   const data = all.filter(isActiveDriver).map(driverForBot).sort((a, b) => a.name.localeCompare(b.name, 'vi'));
   const version = all.reduce((m, d) => (d.updatedAt && d.updatedAt > m ? d.updatedAt : m), '');
   return { data, count: data.length, inactive: inactiveOf(all), version };
@@ -55,7 +65,8 @@ export async function syncBotRecords(db: Firestore, records: BotRecord[], now = 
   if (!Array.isArray(records)) throw new HttpError(400, 'records_required');
   if (records.length > 500) throw new HttpError(413, 'too_many_records');
   if (!records.length) return []; // lượt báo "còn sống": không đọc danh sách tài xế (tiết kiệm hạn mức)
-  const drivers = await loadDrivers(db);
+  let drivers = await loadDriversCached(db);
+  let fresh = false;
   const nowIso = now.toISOString();
   const results: SyncResult[] = [];
 
@@ -63,7 +74,8 @@ export async function syncBotRecords(db: Firestore, records: BotRecord[], now = 
     if (!rec || typeof rec !== 'object' || !/^\d{4}-\d{2}-\d{2}$/.test(rec.date || '') || !rec.id) {
       results.push({ id: String(rec?.id ?? ''), result: 'invalid' }); continue;
     }
-    const driver = matchDriver(rec, drivers);
+    let driver = matchDriver(rec, drivers);
+    if (!driver && !fresh) { drivers = await loadDriversCached(db, 0); fresh = true; driver = matchDriver(rec, drivers); } // tài xế vừa thêm trên web
     if (!driver) { results.push({ id: rec.id, result: 'no_driver' }); continue; }
 
     const next = botRecordToAttendance(rec, driver, nowIso);
@@ -130,7 +142,7 @@ export async function applyZaloEvents(db: Firestore, events: ZaloEvent[], now = 
     const id = String(ev?.id || '').replace(/[^\w.-]/g, '').slice(0, 120);
     const uid = String(ev?.zaloUserId || '').slice(0, 80);
     if (!id || !uid || !ev.driverId || (ev.type !== 'bind' && ev.type !== 'rejected')) { out.push({ id, result: 'invalid' }); continue; }
-    drivers ??= await loadDrivers(db);
+    drivers ??= await loadDriversCached(db, 30_000);
     const phone = digits(ev.driverPhone);
     const driver = drivers.find(d => d.id === ev.driverId) || (phone ? drivers.find(d => digits(d.phone) === phone) : undefined);
     if (!driver) { out.push({ id, result: 'no_driver' }); continue; }
