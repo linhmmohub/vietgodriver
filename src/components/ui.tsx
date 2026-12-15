@@ -84,7 +84,7 @@ export function Modal({ title, onClose, children, footer, wide }: { title: strin
       <div className={`bg-white w-full ${wide ? 'sm:max-w-3xl' : 'sm:max-w-lg'} rounded-t-2xl sm:rounded-2xl shadow-xl max-h-[92vh] flex flex-col`}>
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200">
           <h2 className="font-semibold text-slate-900">{title}</h2>
-          <button onClick={onClose} className="p-1 rounded hover:bg-slate-100" aria-label="Đóng"><X size={18} /></button>
+          <button onClick={onClose} className="p-2 -mr-2 rounded hover:bg-slate-100" aria-label="Đóng"><X size={18} /></button>
         </div>
         <div className="px-5 py-4 overflow-y-auto">{children}</div>
         {footer && <div className="px-5 py-3 border-t border-slate-200 flex justify-end gap-2">{footer}</div>}

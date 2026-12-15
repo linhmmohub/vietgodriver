@@ -72,14 +72,34 @@ export default function AttendancePage() {
       </Card>
       <div className="flex gap-1.5 mb-3 overflow-x-auto pb-1">
         {FILTERS.map(([k, label]) => (
-          <button key={k} onClick={() => setFilter(k)} className={`whitespace-nowrap rounded-full px-3 py-1 text-sm ${filter === k ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-600'}`}>
+          <button key={k} onClick={() => setFilter(k)} className={`whitespace-nowrap rounded-full px-3 py-1.5 text-sm ${filter === k ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-600'}`}>
             {label} <span className="num opacity-70">{counts[k] || 0}</span>
           </button>
         ))}
       </div>
       <Card className="overflow-hidden">
-        {rows.length === 0 ? <Empty>Không có tài xế nào.</Empty> : (
-          <div className="overflow-x-auto">
+        {rows.length === 0 ? <Empty>Không có tài xế nào.</Empty> : (<>
+          {/* Điện thoại: mỗi tài xế một thẻ, bấm để sửa */}
+          <ul className="sm:hidden divide-y divide-slate-100">
+            {rows.map(({ d, a }) => (
+              <li key={d.id}>
+                <button onClick={() => setEditing({ d, a })} className="w-full text-left px-4 py-3 active:bg-slate-50">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0"><div className="font-medium text-slate-900">{d.name}</div><div className="text-xs text-slate-500 num">{d.code} · đuôi {attendanceCode(d)}</div></div>
+                    <div className="flex flex-wrap justify-end items-center gap-1 shrink-0 max-w-[55%]"><StatusPill status={a?.status} />{a?.late && <Tag tone="amber">Trễ {a.lateMinutes ? a.lateMinutes + 'p' : ''}</Tag>}{a?.dispatchLocked && <Tag tone="rose"><Lock size={10} />Khoá</Tag>}</div>
+                  </div>
+                  {(a?.checkInTime || a?.timeRange || a?.note) && (
+                    <div className="mt-1 text-xs text-slate-600 flex flex-wrap gap-x-3 gap-y-0.5">
+                      {a?.checkInTime && <span className="num">Vào {timeVN(a.checkInTime)}{a.checkOutTime ? ` – ra ${timeVN(a.checkOutTime)}` : ''}</span>}
+                      {a?.timeRange && <span>Khung {a.timeRange}</span>}
+                      {a?.note && <span className="text-slate-500 w-full">{a.note}</span>}
+                    </div>
+                  )}
+                </button>
+              </li>
+            ))}
+          </ul>
+          <div className="hidden sm:block overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-slate-50 text-xs text-slate-500 text-left">
                 <tr><th className="px-4 py-2.5 font-medium">Tài xế</th><th className="px-3 font-medium">Trạng thái</th><th className="px-3 font-medium">Vào – Ra</th><th className="px-3 font-medium">Khung giờ</th><th className="px-3 font-medium hidden md:table-cell">Ghi chú</th><th className="px-3"></th></tr>
@@ -98,7 +118,7 @@ export default function AttendancePage() {
               </tbody>
             </table>
           </div>
-        )}
+        </>)}
       </Card>
       {editing && <EditAttendance date={date} {...editing} onClose={() => setEditing(null)} onSave={async patch => { await setAttendance(me!, editing.d, date, patch, editing.a); setEditing(null); }} />}
     </>

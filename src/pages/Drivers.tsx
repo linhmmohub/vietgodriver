@@ -49,13 +49,32 @@ export default function Drivers() {
         </div>
         <div className="flex gap-1.5 overflow-x-auto">
           {([['active', 'Đang hoạt động'], ['exempt', 'Không làm thường xuyên'], ['pending', 'Chờ duyệt'], ['resigned', 'Đã nghỉ'], ['revoked', 'Thu hồi'], ['all', 'Tất cả']] as [Group, string][]).map(([g, l]) => (
-            <button key={g} onClick={() => setGroup(g)} className={`whitespace-nowrap rounded-full px-3 py-1 text-sm ${group === g ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-600'}`}>{l} <span className="opacity-70 num">{count(g)}</span></button>
+            <button key={g} onClick={() => setGroup(g)} className={`whitespace-nowrap rounded-full px-3 py-1.5 text-sm ${group === g ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-600'}`}>{l} <span className="opacity-70 num">{count(g)}</span></button>
           ))}
         </div>
       </Card>
       <Card className="overflow-hidden">
-        {list.length === 0 ? <Empty>{drivers.ready ? 'Không có tài xế.' : 'Đang tải…'}</Empty> : (
-          <div className="overflow-x-auto">
+        {list.length === 0 ? <Empty>{drivers.ready ? 'Không có tài xế.' : 'Đang tải…'}</Empty> : (<>
+          {/* Điện thoại: mỗi tài xế một thẻ, bấm để mở hồ sơ */}
+          <ul className="sm:hidden divide-y divide-slate-100">
+            {list.map(d => {
+              const debt = (d.uniformFeeRequired || 0) - (d.uniformFeePaid || 0);
+              const g = groupOf(d);
+              return (
+                <li key={d.id}>
+                  <button onClick={() => setEditing(d)} className="w-full text-left px-4 py-3 active:bg-slate-50">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0"><div className="font-medium text-slate-900">{d.name}</div>
+                        <div className="text-xs text-slate-500 num">{d.code} · {d.phone} · mã <b className="font-medium text-slate-700">{attendanceCode(d)}</b>{d.zaloUserId && <span className="ml-1 text-emerald-600 whitespace-nowrap">● gắn Zalo</span>}</div></div>
+                      <div className="shrink-0">{g === 'active' && d.attendanceExempt ? <Tag tone="amber">Không thường xuyên</Tag> : g === 'active' ? <Tag tone="emerald">{d.workingType === 'parttime' ? 'Bán thời gian' : 'Toàn thời gian'}</Tag> : g === 'pending' ? <Tag tone="amber">Chờ duyệt</Tag> : g === 'revoked' ? <Tag tone="rose">Thu hồi</Tag> : <Tag>Đã nghỉ</Tag>}</div>
+                    </div>
+                    <div className="mt-0.5 text-xs text-slate-500">{d.licensePlate || 'Chưa có biển số'}{debt > 0 && <span className="ml-2 text-rose-600">Nợ cọc {money(debt)}</span>}</div>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="hidden sm:block overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-slate-50 text-xs text-slate-500 text-left">
                 <tr><th className="px-4 py-2.5 font-medium">Mã</th><th className="px-3 font-medium">Họ tên</th><th className="px-3 font-medium">SĐT</th><th className="px-3 font-medium">Mã Zalo</th><th className="px-3 font-medium hidden md:table-cell">Biển số</th><th className="px-3 font-medium hidden md:table-cell">Cọc</th><th className="px-3 font-medium">Tình trạng</th></tr>
@@ -79,7 +98,7 @@ export default function Drivers() {
               </tbody>
             </table>
           </div>
-        )}
+        </>)}
       </Card>
       {editing && <DriverModal driver={editing === 'new' ? null : editing} all={drivers.rows} onClose={() => setEditing(null)} />}
     </>

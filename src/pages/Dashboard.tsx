@@ -13,7 +13,7 @@ const EVENT_TEXT: Record<string, string> = {
 
 /** Thống kê theo buổi Sáng / Chiều / Tối: ai online, ai báo nghỉ, ai chưa online chưa báo (bấm số để gọi). */
 function DayParts({ active, byDriver, nowMin }: { active: Driver[]; byDriver: Map<string, Attendance>; nowMin: number }) {
-  const phoneLink = (d: Driver) => d.phone ? <a href={`tel:${digits(d.phone)}`} className="inline-flex items-center gap-1 text-sky-700 hover:underline num shrink-0"><Phone size={12} />{d.phone}</a> : null;
+  const phoneLink = (d: Driver) => d.phone ? <a href={`tel:${digits(d.phone)}`} className="inline-flex items-center gap-1 rounded-md px-1.5 py-1.5 -my-1 text-sky-700 hover:underline num shrink-0 whitespace-nowrap"><Phone size={12} />{d.phone}</a> : null;
   return (
     <div className="grid md:grid-cols-3 gap-3 mb-6">
       {DAY_PARTS.map(part => {
@@ -22,10 +22,10 @@ function DayParts({ active, byDriver, nowMin }: { active: Driver[]; byDriver: Ma
         const isNow = nowMin >= part.from && nowMin < part.to;
         const pad = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
         return (
-          <Card key={part.key} className={isNow ? 'ring-2 ring-sky-400' : ''}>
-            <div className={`px-4 py-2.5 border-b border-slate-200 flex items-center justify-between ${isNow ? 'bg-sky-50' : ''}`}>
+          <Card key={part.key} className={`min-w-0 ${isNow ? 'ring-2 ring-sky-400' : ''}`}>
+            <div className={`px-4 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2 ${isNow ? 'bg-sky-50' : ''}`}>
               <h2 className="font-medium text-slate-900">Buổi {part.label} <span className="text-xs text-slate-500 num">{pad(part.from)}–{pad(part.to)}</span>{isNow && <span className="ml-2"><Tag tone="sky">Đang diễn ra</Tag></span>}</h2>
-              <span className="text-sm"><b className="text-emerald-700 num">{groups.online.length}</b> <span className="text-slate-500">online</span></span>
+              <span className="text-sm whitespace-nowrap"><b className="text-emerald-700 num">{groups.online.length}</b> <span className="text-slate-500">online</span></span>
             </div>
             <div className="p-3 space-y-3 text-sm">
               <section>
@@ -34,7 +34,7 @@ function DayParts({ active, byDriver, nowMin }: { active: Driver[]; byDriver: Ma
                   <ul className="space-y-1">
                     {groups.missing.map(({ d }) => (
                       <li key={d.id} className="flex items-center justify-between gap-2 rounded-md bg-rose-50 px-2 py-1">
-                        <span className="truncate">{d.name} <span className="text-slate-400 num">{attendanceCode(d)}</span></span>{phoneLink(d)}
+                        <span className="min-w-0 flex-1">{d.name} <span className="text-slate-400 num whitespace-nowrap">{attendanceCode(d)}</span></span>{phoneLink(d)}
                       </li>
                     ))}
                   </ul>
@@ -45,8 +45,8 @@ function DayParts({ active, byDriver, nowMin }: { active: Driver[]; byDriver: Ma
                 {groups.online.length === 0 ? <div className="text-xs text-slate-400">Chưa ai.</div> : (
                   <ul className="space-y-1">
                     {groups.online.map(({ d, a }) => (
-                      <li key={d.id} className="flex items-center justify-between gap-2 px-2">
-                        <span className="truncate">{d.name} <span className="text-slate-400 num">{attendanceCode(d)}</span> <span className="text-xs text-slate-500">{a?.timeRange || ''}</span></span>{phoneLink(d)}
+                      <li key={d.id} className="flex items-center justify-between gap-2 px-2 py-0.5">
+                        <span className="min-w-0 flex-1">{d.name} <span className="text-slate-400 num whitespace-nowrap">{attendanceCode(d)}</span>{a?.timeRange && <span className="block text-xs text-slate-500">{a.timeRange}</span>}</span>{phoneLink(d)}
                       </li>
                     ))}
                   </ul>

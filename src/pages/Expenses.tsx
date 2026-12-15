@@ -33,7 +33,7 @@ export default function Expenses() {
             <tbody className="divide-y divide-slate-100">{list.map(e => (
               <tr key={e.id} className="hover:bg-slate-50 cursor-pointer" onClick={() => setEdit(e)}>
                 <td className="px-4 py-2.5 num text-slate-500">{dateVN(e.date)}</td><td className="px-3">{e.title}<div className="text-xs text-slate-400">{e.recipient}</div></td>
-                <td className="px-3 hidden sm:table-cell text-slate-500">{CATS[e.category] || e.category}</td><td className="px-3 text-right num font-medium">{money(e.amount)}</td>
+                <td className="px-3 hidden sm:table-cell text-slate-500">{CATS[e.category] || e.category}</td><td className="px-3 text-right num font-medium whitespace-nowrap">{money(e.amount)}</td>
               </tr>
             ))}</tbody>
           </table>
