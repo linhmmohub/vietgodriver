@@ -1,5 +1,5 @@
 import { timingSafeEqual, scryptSync, randomBytes } from 'node:crypto';
-import { adminAuth } from './admin.js';
+import { adminAuth, adminDb } from './admin.js';
 import type { Role } from '../../shared/model.js';
 
 export type Req = {
@@ -48,9 +48,14 @@ export async function requireUser(req: Req, roles: Role[] = ['admin', 'manager']
   if (!token) throw new HttpError(401, 'unauthorized');
   let decoded;
   try { decoded = await adminAuth().verifyIdToken(token); } catch { throw new HttpError(401, 'unauthorized'); }
-  const role = decoded.role as Role | undefined;
-  if (!role || !roles.includes(role)) throw new HttpError(403, 'forbidden');
-  return { uid: decoded.uid, role, name: (decoded.displayName as string) || decoded.uid };
+  // Quyền và trạng thái lấy từ hồ sơ tài khoản (ops_users), không tin quyền cũ trong phiên đăng nhập:
+  // Quản trị đổi quyền / khoá tài khoản là có hiệu lực ngay với các thao tác qua máy chủ.
+  const snap = await adminDb().collection('ops_users').doc(decoded.uid).get();
+  const u = snap.exists ? (snap.data() as { role?: string; isActive?: boolean; displayName?: string }) : null;
+  if (!u || u.isActive === false) throw new HttpError(401, 'unauthorized', 'Tài khoản đã bị khoá hoặc không còn tồn tại.');
+  const role: Role = u.role === 'admin' ? 'admin' : 'manager';
+  if (!roles.includes(role)) throw new HttpError(403, 'forbidden');
+  return { uid: decoded.uid, role, name: u.displayName || (decoded.displayName as string) || decoded.uid };
 }
 
 export function hashPassword(pw: string) {

@@ -321,31 +321,75 @@ export async function listUsers(db: Firestore) {
   return users;
 }
 
-export async function upsertUser(db: Firestore, body: any, now = new Date()) {
+/** Ghi nhật ký thao tác tài khoản (KHÔNG bao giờ ghi mật khẩu). */
+async function auditUser(db: Firestore, who: { uid: string; name: string; role: Role } | undefined, label: string, description: string, targetName: string, now: Date) {
+  if (!who) return;
+  const a = db.collection(COL.audit).doc();
+  await a.set({ id: a.id, timestamp: now.toISOString(), username: who.uid, displayName: who.name, role: who.role, actionType: 'USER_UPDATE', actionLabel: label, description, targetName });
+}
+
+export async function upsertUser(db: Firestore, body: any, now = new Date(), who?: { uid: string; name: string; role: Role }) {
   const username = normUser(body?.username);
   if (!/^[a-z0-9._-]{3,32}$/.test(username)) throw new HttpError(400, 'bad_username', 'Tên đăng nhập 3–32 ký tự: chữ không dấu, số, . _ -');
   const role: Role = body?.role === 'admin' ? 'admin' : 'manager';
+  const displayName = String(body?.displayName || username).slice(0, 60);
+  const isActive = body?.isActive !== false;
   const users = db.collection(COL.users);
   const existing = await users.where('username', '==', username).limit(1).get();
   if (body?.id) {
-    const ref = users.doc(String(body.id));
+    const id = String(body.id);
+    // Quản trị không tự hạ quyền / tự khoá chính mình (tránh mất hết quyền quản trị)
+    if (who && id === who.uid && (role !== 'admin' || !isActive)) throw new HttpError(400, 'self_lockout', 'Không tự hạ quyền hoặc tự khoá tài khoản đang đăng nhập.');
+    const ref = users.doc(id);
     const snap = await ref.get();
-    if (!snap.exists) throw new HttpError(404, 'not_found');
     if (!existing.empty && existing.docs[0].id !== ref.id) throw new HttpError(409, 'username_taken', 'Tên đăng nhập đã có.');
-    const patch: Record<string, unknown> = {
-      username, role, displayName: String(body.displayName || username).slice(0, 60), isActive: body.isActive !== false,
-    };
-    if (body.password) { validateNewPassword(body.password); patch.passwordHash = hashPassword(body.password); patch.mustChangePassword = true; }
+    if (!snap.exists) {
+      // Tài khoản web cũ (system_users) chưa từng đăng nhập web mới: Quản trị đặt mật khẩu mới thì chuyển luôn sang ops_users.
+      const legacy = await db.collection(COL.legacyUsers).doc(id).get();
+      if (!legacy.exists) throw new HttpError(404, 'not_found');
+      if (!body.password) throw new HttpError(400, 'password_required', 'Tài khoản web cũ: nhập mật khẩu mới để chuyển sang web mới.');
+      validateNewPassword(body.password);
+      const user: OpsUser = { id, username, role, displayName, passwordHash: hashPassword(body.password), isActive, mustChangePassword: true, createdAt: now.toISOString() };
+      await ref.set({ ...user, migratedFromLegacy: true, passwordResetAt: now.toISOString(), passwordResetBy: who?.name || '' });
+      await auditUser(db, who, 'Đặt lại mật khẩu (chuyển tài khoản web cũ)', `${who?.name} đặt mật khẩu mới cho ${displayName} (${username}), quyền ${role === 'admin' ? 'Quản trị' : 'Quản lý'}. Người dùng phải đổi mật khẩu khi đăng nhập.`, displayName, now);
+      return { id };
+    }
+    const cur = snap.data() as OpsUser;
+    const patch: Record<string, unknown> = { username, role, displayName, isActive };
+    if (body.password) {
+      validateNewPassword(body.password);
+      patch.passwordHash = hashPassword(body.password); patch.mustChangePassword = true;
+      patch.passwordResetAt = now.toISOString(); patch.passwordResetBy = who?.name || '';
+    }
     await ref.update(patch);
+    const changes = [
+      body.password ? 'đặt lại mật khẩu' : '',
+      cur.role !== role ? `quyền ${cur.role === 'admin' ? 'Quản trị' : 'Quản lý'} → ${role === 'admin' ? 'Quản trị' : 'Quản lý'}` : '',
+      cur.isActive !== isActive ? (isActive ? 'mở khoá đăng nhập' : 'khoá đăng nhập') : '',
+      cur.username !== username ? `tên đăng nhập ${cur.username} → ${username}` : '',
+      cur.displayName !== displayName ? `tên hiển thị → ${displayName}` : '',
+    ].filter(Boolean);
+    if (changes.length) await auditUser(db, who, 'Sửa tài khoản', `${who?.name} sửa tài khoản ${displayName}: ${changes.join(', ')}`, displayName, now);
     return { id: ref.id };
   }
   if (!existing.empty) throw new HttpError(409, 'username_taken', 'Tên đăng nhập đã có.');
+  const legacyClash = await db.collection(COL.legacyUsers).where('username', '==', username).limit(1).get();
+  if (!legacyClash.empty) throw new HttpError(409, 'username_taken', 'Tên đăng nhập đã có (tài khoản web cũ). Bấm vào tài khoản đó để đặt lại mật khẩu.');
   validateNewPassword(body?.password);
   const ref = users.doc();
   const user: OpsUser = {
-    id: ref.id, username, role, displayName: String(body.displayName || username).slice(0, 60),
+    id: ref.id, username, role, displayName,
     passwordHash: hashPassword(body.password), isActive: true, mustChangePassword: true, createdAt: now.toISOString(),
   };
   await ref.set(user);
+  await auditUser(db, who, 'Thêm tài khoản', `${who?.name} thêm tài khoản ${displayName} (${username}), quyền ${role === 'admin' ? 'Quản trị' : 'Quản lý'}`, displayName, now);
   return { id: ref.id };
+}
+
+/** Kiểm tra tài khoản còn hoạt động và lấy quyền mới nhất (quyền / khoá đổi có hiệu lực ngay, không chờ đăng nhập lại). */
+export async function currentUserState(db: Firestore, uid: string): Promise<{ role: Role; isActive: boolean } | null> {
+  const snap = await db.collection(COL.users).doc(uid).get();
+  if (!snap.exists) return null;
+  const u = snap.data() as OpsUser;
+  return { role: u.role === 'admin' ? 'admin' : 'manager', isActive: u.isActive !== false };
 }
