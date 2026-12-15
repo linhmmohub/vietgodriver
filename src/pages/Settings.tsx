@@ -96,12 +96,12 @@ function UsersCard() {
             </div>
           </div>
           <div className="flex gap-2">
-            <Btn variant="outline" onClick={() => { setErr(null); setReset(u); }}><KeyRound size={14} />Đặt lại mật khẩu</Btn>
-            {!u.legacy && <Btn variant="ghost" onClick={() => { setErr(null); setEdit(u); }}><Pencil size={14} />Sửa</Btn>}
+            {u.role === 'manager' && <Btn variant="outline" onClick={() => { setErr(null); setReset(u); }}><KeyRound size={14} />Đặt lại mật khẩu</Btn>}
+            {!u.legacy && u.role === 'manager' && <Btn variant="ghost" onClick={() => { setErr(null); setEdit(u); }}><Pencil size={14} />Sửa</Btn>}
           </div>
         </li>
       ))}</ul>
-      <p className="px-4 py-3 text-xs text-slate-500">Quản trị: toàn quyền, quản lý tài khoản, xoá được hồ sơ và khoản chi, đánh dấu "không làm thường xuyên". Quản lý: xem Tổng quan và Điểm danh hằng ngày, thêm/sửa tài xế, sửa điểm danh, thu chi; không xoá được, không quản lý tài khoản. Tài khoản web cũ: bấm "Đặt lại mật khẩu" là chuyển sang web mới ngay.</p>
+      <p className="px-4 py-3 text-xs text-slate-500">Quản trị: toàn quyền, quản lý tài khoản, xoá được hồ sơ và khoản chi, đánh dấu "không làm thường xuyên". Quản lý: xem Tổng quan và Điểm danh hằng ngày, thêm/sửa tài xế, sửa điểm danh, thu chi; không xoá được, không quản lý tài khoản. Chỉ đặt lại được mật khẩu cho tài khoản Quản lý; Quản trị tự đổi mật khẩu ở mục "Đổi mật khẩu của tôi". Tài khoản web cũ: bấm "Đặt lại mật khẩu" là chuyển sang web mới ngay.</p>
       {reset && <ResetPasswordModal user={reset} onClose={() => setReset(null)} onDone={load} />}
       {edit && (
         <Modal title={edit.id ? 'Sửa tài khoản' : 'Thêm tài khoản'} onClose={() => setEdit(null)} footer={<><Btn variant="ghost" onClick={() => setEdit(null)}>Huỷ</Btn><Btn onClick={save}>Lưu</Btn></>}>
@@ -123,14 +123,13 @@ function UsersCard() {
 function ResetPasswordModal({ user, onClose, onDone }: { user: U; onClose: () => void; onDone: () => void }) {
   const { api } = useSession();
   const [pw, setPw] = useState(tempPassword);
-  const [role, setRole] = useState<U['role']>(user.role);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   async function save() {
     setErr(null); setBusy(true);
     try {
-      await api('/api/v2/users', { id: user.id, username: user.username, displayName: user.displayName, role, isActive: user.legacy ? true : user.isActive, password: pw });
+      await api('/api/v2/users', { id: user.id, username: user.username, displayName: user.displayName, role: 'manager', isActive: user.legacy ? true : user.isActive, password: pw });
       setDone(true); onDone();
     } catch (x: any) { setErr(x.message); } finally { setBusy(false); }
   }
@@ -151,7 +150,6 @@ function ResetPasswordModal({ user, onClose, onDone }: { user: U; onClose: () =>
           <Field label="Mật khẩu mới (ít nhất 8 ký tự)" hint="Đã tạo sẵn mật khẩu tạm, có thể sửa. Người dùng phải đổi ở lần đăng nhập tiếp theo.">
             <div className="flex gap-2"><Input type="text" value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" className="num" /><Btn variant="outline" onClick={() => setPw(tempPassword())}>Tạo khác</Btn></div>
           </Field>
-          <Field label="Quyền"><Select value={role} onChange={e => setRole(e.target.value as U['role'])}><option value="manager">Quản lý</option><option value="admin">Quản trị</option></Select></Field>
         </div>
       )}
     </Modal>

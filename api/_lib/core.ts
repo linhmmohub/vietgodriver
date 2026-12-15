@@ -348,15 +348,18 @@ export async function upsertUser(db: Firestore, body: any, now = new Date(), who
       const legacy = await db.collection(COL.legacyUsers).doc(id).get();
       if (!legacy.exists) throw new HttpError(404, 'not_found');
       if (!body.password) throw new HttpError(400, 'password_required', 'Tài khoản web cũ: nhập mật khẩu mới để chuyển sang web mới.');
+      if ((legacy.data() as any)?.role === 'super_admin' || role !== 'manager') throw new HttpError(403, 'reset_managers_only', 'Chỉ đặt lại mật khẩu cho tài khoản Quản lý.');
       validateNewPassword(body.password);
       const user: OpsUser = { id, username, role, displayName, passwordHash: hashPassword(body.password), isActive, mustChangePassword: true, createdAt: now.toISOString() };
       await ref.set({ ...user, migratedFromLegacy: true, passwordResetAt: now.toISOString(), passwordResetBy: who?.name || '' });
-      await auditUser(db, who, 'Đặt lại mật khẩu (chuyển tài khoản web cũ)', `${who?.name} đặt mật khẩu mới cho ${displayName} (${username}), quyền ${role === 'admin' ? 'Quản trị' : 'Quản lý'}. Người dùng phải đổi mật khẩu khi đăng nhập.`, displayName, now);
+      await auditUser(db, who, 'Đặt lại mật khẩu (chuyển tài khoản web cũ)', `${who?.name} đặt mật khẩu mới cho ${displayName} (${username}), quyền Quản lý. Người dùng phải đổi mật khẩu khi đăng nhập.`, displayName, now);
       return { id };
     }
     const cur = snap.data() as OpsUser;
     const patch: Record<string, unknown> = { username, role, displayName, isActive };
     if (body.password) {
+      // Chỉ đặt lại mật khẩu cho tài khoản Quản lý; Quản trị tự đổi mật khẩu của mình ở mục "Đổi mật khẩu của tôi".
+      if (cur.role !== 'manager' || role !== 'manager') throw new HttpError(403, 'reset_managers_only', 'Chỉ đặt lại mật khẩu cho tài khoản Quản lý. Quản trị tự đổi mật khẩu ở mục Đổi mật khẩu của tôi.');
       validateNewPassword(body.password);
       patch.passwordHash = hashPassword(body.password); patch.mustChangePassword = true;
       patch.passwordResetAt = now.toISOString(); patch.passwordResetBy = who?.name || '';
