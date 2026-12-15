@@ -9,6 +9,8 @@ type Group = 'active' | 'exempt' | 'pending' | 'resigned' | 'revoked' | 'all';
 const groupOf = (d: Driver): Group =>
   d.isRevoked ? 'revoked' : isResigned(d) ? 'resigned' : d.approvalStatus === 'pending' ? 'pending' : isActiveDriver(d) ? 'active' : 'all';
 
+const inGroup = (d: Driver, g: Group) => g === 'all' || (g === 'exempt' ? isActiveDriver(d) && !!d.attendanceExempt : groupOf(d) === g);
+
 export default function Drivers() {
   const drivers = useDrivers();
   const [group, setGroup] = useState<Group>('active');
@@ -29,7 +31,6 @@ export default function Drivers() {
       .sort((a, b) => String(a.code).localeCompare(String(b.code), 'vi', { numeric: true }));
   }, [drivers.rows, group, search]);
 
-  const inGroup = (d: Driver, g: Group) => g === 'all' || (g === 'exempt' ? isActiveDriver(d) && !!d.attendanceExempt : groupOf(d) === g);
   const count = (g: Group) => drivers.rows.filter(d => inGroup(d, g)).length;
 
   return (
