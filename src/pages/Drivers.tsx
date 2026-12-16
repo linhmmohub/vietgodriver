@@ -3,7 +3,7 @@ import { Plus, Search, AlertTriangle } from 'lucide-react';
 import { useDrivers, useDriverAttendance, saveDriver, setResigned, nextDriverCode } from '../lib/data';
 import { useSession } from '../lib/session';
 import { Card, PageHeader, Btn, Input, Select, Field, Modal, Tag, Empty, money, dateVN, timeVN, StatusPill, ErrorBox } from '../components/ui';
-import { isActiveDriver, isResigned, attendanceCode, digits, type Driver } from '../../shared/model';
+import { isActiveDriver, isResigned, attendanceCode, digits, AREAS, type Driver } from '../../shared/model';
 
 type Group = 'active' | 'exempt' | 'pending' | 'resigned' | 'revoked' | 'all';
 const groupOf = (d: Driver): Group =>
@@ -190,6 +190,11 @@ function DriverModal({ driver, all, onClose }: { driver: Driver | null; all: Dri
           ) : (
             <div className="self-end rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">Bấm “Gửi duyệt”: thay đổi chỉ có hiệu lực sau khi Quản trị duyệt.</div>
           )}
+          <Field label="Khu vực / nhóm Zalo" hint="Bot nhắc 08:30 và chốt 09:00 theo nhóm này">
+            <Select value={f.area || ''} onChange={e => set('area', e.target.value)}>
+              <option value="">Chưa chọn (bot tự xác định theo nhóm Zalo)</option>{AREAS.map(a => <option key={a} value={a}>{a}</option>)}
+            </Select>
+          </Field>
           <Field label="Tên Zalo (nếu khác tên thật)"><Input value={f.zaloName || ''} onChange={e => set('zaloName', e.target.value)} /></Field>
           {driver && <ZaloBinding driver={driver} isAdmin={isAdmin} onDone={onClose} />}
           {driver && !resigned && <ExemptToggle driver={driver} isAdmin={isAdmin} onDone={onClose} />}

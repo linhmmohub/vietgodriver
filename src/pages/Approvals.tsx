@@ -13,7 +13,7 @@ type Req = {
 };
 
 const LABELS: Record<string, string> = {
-  name: 'Họ tên', code: 'Mã', phone: 'SĐT', licensePlate: 'Biển số', joinDate: 'Ngày vào làm', workingType: 'Hình thức',
+  name: 'Họ tên', code: 'Mã', phone: 'SĐT', licensePlate: 'Biển số', joinDate: 'Ngày vào làm', workingType: 'Hình thức', area: 'Khu vực',
   zaloName: 'Tên Zalo', generalNote: 'Ghi chú', shirtQuantity: 'Số áo', shirtSize: 'Size áo', helmetQuantity: 'Số mũ',
   boxQuantity: 'Số thùng', uniformFeeRequired: 'Cọc phải thu', uniformFeePaid: 'Cọc đã thu', isRevoked: 'Thu hồi',
   revocationDate: 'Ngày thu hồi', refundAmount: 'Hoàn lại', revocationReasonDetail: 'Lý do thu hồi',
