@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { Lock, Unlock, MessageCircle, Phone } from 'lucide-react';
 import { useAttendance, useDrivers, useEvents, setAttendance } from '../lib/data';
 import { useSession } from '../lib/session';
+import OnlineChart from '../components/OnlineChart';
 import { useVnNow } from '../lib/useToday';
 import { Card, PageHeader, Stat, Btn, Empty, timeVN, dateVN, Tag } from '../components/ui';
 import { isActiveDriver, attendanceCode, addDays, digits, DAY_PARTS, dayPartState, type Attendance, type Driver, type DayPartState } from '../../shared/model';
@@ -106,6 +107,7 @@ export default function Dashboard() {
         <Stat label="Đang khoá nhận đơn" value={locked.length} tone={locked.length ? 'amber' : 'slate'} sub={now.hour >= 21 ? `${tomorrowCount} đã đăng ký ngày mai` : undefined} />
       </div>
 
+      <OnlineChart drivers={active} today={today} nowMin={now.hour * 60 + now.minute} />
       <DayParts active={active} byDriver={byDriver} nowMin={now.hour * 60 + now.minute} />
 
       <div className="grid lg:grid-cols-5 gap-4">
