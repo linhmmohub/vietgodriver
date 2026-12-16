@@ -47,7 +47,7 @@ function subscribeShared(key: string, make: () => any, onChange: () => void): ()
   };
 }
 
-function useShared<T>(key: string | null, make: () => any) {
+export function useShared<T>(key: string | null, make: () => any) {
   const [, force] = useState(0);
   useEffect(() => {
     if (!key) return;
@@ -76,7 +76,7 @@ export function useBotStatus() {
 
 const nowIso = () => new Date().toISOString();
 
-async function audit(me: Me, actionType: string, description: string, targetName?: string) {
+export async function audit(me: Me, actionType: string, description: string, targetName?: string) {
   await addDoc(collection(db, COL.audit), {
     timestamp: nowIso(), username: me.uid, displayName: me.name, role: me.role, actionType, actionLabel: actionType, description, targetName: targetName || '',
   }).catch(() => undefined);

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Plus, Search, AlertTriangle } from 'lucide-react';
 import { useDrivers, useDriverAttendance, saveDriver, setResigned, nextDriverCode } from '../lib/data';
 import { useSession } from '../lib/session';
+import { DriverUniformPanel } from '../components/UniformParts';
 import { Card, PageHeader, Btn, Input, Select, Field, Modal, Tag, Empty, money, dateVN, timeVN, StatusPill, ErrorBox } from '../components/ui';
 import { isActiveDriver, isResigned, attendanceCode, digits, AREAS, type Driver } from '../../shared/model';
 
@@ -204,6 +205,10 @@ function DriverModal({ driver, all, onClose }: { driver: Driver | null; all: Dri
       )}
       {tab === 'uniform' && (
         <div className="space-y-4">
+          {driver ? <DriverUniformPanel driver={driver} /> : <div className="rounded-lg bg-amber-50 text-amber-800 text-sm px-3 py-2">Lưu hồ sơ trước, sau đó cấp đồ và thu cọc tại đây hoặc ở trang Đồng phục & cọc.</div>}
+          <details className="rounded-lg border border-slate-200 p-3" open={!driver}>
+          <summary className="text-sm font-medium text-slate-600 cursor-pointer">Dữ liệu cũ trong hồ sơ (sửa tay, bấm Lưu hồ sơ)</summary>
+          <div className="space-y-4 mt-3">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <Field label="Số áo"><Input inputMode="numeric" value={f.shirtQuantity ?? 0} onChange={num('shirtQuantity')} /></Field>
             <Field label="Size áo"><Select value={f.shirtSize || 'L'} onChange={e => set('shirtSize', e.target.value)}>{['S', 'M', 'L', 'XL', 'XXL', '3XL'].map(s => <option key={s}>{s}</option>)}</Select></Field>
@@ -225,6 +230,8 @@ function DriverModal({ driver, all, onClose }: { driver: Driver | null; all: Dri
               </div>
             )}
           </div>
+          </div>
+          </details>
         </div>
       )}
       {tab === 'history' && driver && <History driverId={driver.id} />}

@@ -22,6 +22,22 @@ service cloud.firestore {
       allow read, create, update: if staff();
       allow delete: if admin();
     }
+    // Kho đồng phục & tiền cọc. Phiếu / khoản thu không xoá hẳn: chỉ Quản trị đánh dấu "đã xoá" (kèm lý do).
+    match /uniform_items/{id} { allow read, create, update: if staff(); }
+    match /uniform_stock/{id} { allow read, create, update: if staff(); }
+    match /uniform_driver_summary/{id} { allow read, create, update: if staff(); }
+    match /uniform_stock_moves/{id} {
+      allow read, create: if staff();
+      allow update: if admin() && request.resource.data.deleted == true;
+    }
+    match /uniform_payments/{id} {
+      allow read, create: if staff();
+      allow update: if admin() && request.resource.data.deleted == true;
+    }
+    match /uniform_proofs/{id} {
+      allow read: if staff();
+      allow create: if staff() && request.resource.data.dataUrl is string && request.resource.data.dataUrl.size() < 1300000;
+    }
     match /audit_logs/{id} {
       allow read: if admin();
       allow create: if staff();
