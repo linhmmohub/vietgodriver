@@ -4,7 +4,7 @@ import { useShared, audit } from './data';
 import type { Me } from './session';
 import {
   UCOL, type UniformItem, type StockMove, type UniformPayment, type StockRow, type DriverSummary,
-  stockDelta, holdDelta, payDelta, holdKey, stockDocId, itemLabel, MOVE_LABEL, PAY_KIND_LABEL,
+  stockDelta, holdDelta, payDelta, valueDelta, holdKey, stockDocId, itemLabel, MOVE_LABEL, PAY_KIND_LABEL,
 } from '../../shared/uniform';
 import { money } from '../components/ui';
 
@@ -35,11 +35,15 @@ export async function saveItem(me: Me, it: Partial<UniformItem> & { name: string
   const isNew = !it.id;
   const id = it.id || newId(UCOL.items);
   const b = writeBatch(db);
-  const sizes = (it.sizes || []).map(s => s.trim().toUpperCase()).filter(Boolean);
+  const sizes = [...new Set((it.sizes || []).map(s => s.trim().toUpperCase()).filter(Boolean))];
+  const sizePrices: Record<string, number> = {};
+  for (const s of sizes) { const v = Number(it.sizePrices?.[s]) || 0; if (v > 0) sizePrices[s] = v; }
+  const { deposit: _d, price: _p, sizePrices: _sp, ...rest } = it;
   b.set(doc(db, UCOL.items, id), {
-    ...it, id, name: it.name.trim(), sizes: [...new Set(sizes)], deposit: Number(it.deposit) || 0, price: Number(it.price) || 0,
+    ...rest, id, name: it.name.trim(), sizes, issuePrice: Number(it.issuePrice) || 0, sizePrices, refundable: it.refundable !== false,
     lowStock: Number(it.lowStock) || 0, active: it.active !== false, updatedAt: nowIso(), ...(isNew ? { createdAt: nowIso() } : {}),
   }, { merge: true });
+  if (!isNew) b.update(doc(db, UCOL.items, id), { sizePrices }); // thay hẳn bảng giá theo size (xoá giá size đã bỏ)
   await b.commit();
   await audit(me, isNew ? 'UNIFORM_ITEM_CREATE' : 'UNIFORM_ITEM_UPDATE', `${isNew ? 'Thêm' : 'Sửa'} loại đồ ${it.name}`);
   return id;
@@ -50,24 +54,28 @@ type NewPayment = Omit<UniformPayment, 'id' | 'createdAt' | 'createdBy' | 'hasPr
 
 /** Cộng dồn thay đổi theo từng bảng tổng để mỗi tài liệu chỉ ghi 1 lần trong 1 lô. */
 type Setter = { set(ref: any, data: any, opts?: any): unknown };
-function applyTotals(b: Setter, moves: Pick<StockMove, 'type' | 'qty' | 'restock' | 'itemId' | 'itemName' | 'size' | 'driverId' | 'driverName'>[], pays: Pick<UniformPayment, 'kind' | 'amount' | 'driverId' | 'driverName'>[], sign: 1 | -1) {
+function applyTotals(b: Setter, moves: Pick<StockMove, 'type' | 'qty' | 'restock' | 'itemId' | 'itemName' | 'size' | 'driverId' | 'driverName' | 'unitPrice' | 'refundable' | 'unitCost'>[], pays: Pick<UniformPayment, 'kind' | 'amount' | 'driverId' | 'driverName'>[], sign: 1 | -1) {
   const t = nowIso();
-  const stock = new Map<string, { itemId: string; itemName: string; size: string; d: number }>();
-  const drv = new Map<string, { driverName?: string; items: Record<string, number>; labels: Record<string, string>; depositPaid: number; depositRefunded: number; purchased: number }>();
+  const stock = new Map<string, { itemId: string; itemName: string; size: string; d: number; lastCost?: number }>();
+  type Acc = { driverName?: string; items: Record<string, number>; labels: Record<string, string>; depositPaid: number; depositRefunded: number; purchased: number; issuedValue: number; returnedValue: number; refundableHeld: number };
+  const drv = new Map<string, Acc>();
   const dget = (id: string, name?: string) => {
     let x = drv.get(id);
-    if (!x) { x = { driverName: name, items: {}, labels: {}, depositPaid: 0, depositRefunded: 0, purchased: 0 }; drv.set(id, x); }
+    if (!x) { x = { driverName: name, items: {}, labels: {}, depositPaid: 0, depositRefunded: 0, purchased: 0, issuedValue: 0, returnedValue: 0, refundableHeld: 0 }; drv.set(id, x); }
     return x;
   };
   for (const m of moves) {
     const k = stockDocId(m.itemId, m.size);
     const s = stock.get(k) || { itemId: m.itemId, itemName: m.itemName, size: m.size || '', d: 0 };
     s.d += sign * stockDelta(m); stock.set(k, s);
+    if (sign === 1 && m.type === 'nhap_kho' && Number(m.unitCost) > 0) s.lastCost = Number(m.unitCost);
     if (m.driverId && holdDelta(m)) {
       const x = dget(m.driverId, m.driverName);
       const hk = holdKey(m.itemId, m.size);
       x.items[hk] = (x.items[hk] || 0) + sign * holdDelta(m);
       x.labels[hk] = itemLabel(m.itemName, m.size);
+      const v = valueDelta(m);
+      x.issuedValue += sign * v.issuedValue; x.returnedValue += sign * v.returnedValue; x.refundableHeld += sign * v.refundableHeld;
     }
   }
   for (const p of pays) {
@@ -76,8 +84,8 @@ function applyTotals(b: Setter, moves: Pick<StockMove, 'type' | 'qty' | 'restock
     x.depositPaid += sign * d.depositPaid; x.depositRefunded += sign * d.depositRefunded; x.purchased += sign * d.purchased;
   }
   for (const [k, s] of stock) {
-    if (!s.d) continue;
-    b.set(doc(db, UCOL.stock, k), { id: k, itemId: s.itemId, itemName: s.itemName, size: s.size, qty: increment(s.d), updatedAt: t }, { merge: true });
+    if (!s.d && !s.lastCost) continue;
+    b.set(doc(db, UCOL.stock, k), { id: k, itemId: s.itemId, itemName: s.itemName, size: s.size, qty: increment(s.d), ...(s.lastCost ? { lastCost: s.lastCost } : {}), updatedAt: t }, { merge: true });
   }
   for (const [id, x] of drv) {
     const items: Record<string, unknown> = {};
@@ -88,6 +96,9 @@ function applyTotals(b: Setter, moves: Pick<StockMove, 'type' | 'qty' | 'restock
       ...(x.depositPaid ? { depositPaid: increment(x.depositPaid) } : {}),
       ...(x.depositRefunded ? { depositRefunded: increment(x.depositRefunded) } : {}),
       ...(x.purchased ? { purchased: increment(x.purchased) } : {}),
+      ...(x.issuedValue ? { issuedValue: increment(x.issuedValue) } : {}),
+      ...(x.returnedValue ? { returnedValue: increment(x.returnedValue) } : {}),
+      ...(x.refundableHeld ? { refundableHeld: increment(x.refundableHeld) } : {}),
     }, { merge: true });
   }
 }

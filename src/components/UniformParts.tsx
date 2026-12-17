@@ -11,7 +11,7 @@ import { Card, Btn, Field, Input, Select, Modal, Tag, Empty, ErrorBox, money, da
 import { isActiveDriver, attendanceCode, vnNow, type Driver } from '../../shared/model';
 import {
   type UniformItem, type StockMove, type UniformPayment, type PayKind, type PayMethod, type MoveType, type DriverSummary,
-  MOVE_LABEL, PAY_KIND_LABEL, PAY_METHOD_LABEL, holdKey, stockDocId, itemLabel, depositHeld, DEFAULT_ITEMS,
+  MOVE_LABEL, PAY_KIND_LABEL, PAY_METHOD_LABEL, holdKey, stockDocId, itemLabel, DEFAULT_ITEMS, STANDARD_KIT, sameName, priceOf, hasPrice, balanceOf,
 } from '../../shared/uniform';
 
 /* ---------------- tiện ích ---------------- */
@@ -52,8 +52,8 @@ export function DriverSelect({ value, onChange, disabled }: { value: string; onC
 export interface Line { itemId: string; size: string; qty: number; unitCost?: number }
 const blankLine = (): Line => ({ itemId: '', size: '', qty: 1 });
 
-function LinesEditor({ lines, setLines, items, stockOf, holdOf, showCost }: {
-  lines: Line[]; setLines(l: Line[]): void; items: UniformItem[]; stockOf?(k: string): number; holdOf?(k: string): number; showCost?: boolean;
+function LinesEditor({ lines, setLines, items, stockOf, holdOf, showCost, showPrice }: {
+  lines: Line[]; setLines(l: Line[]): void; items: UniformItem[]; stockOf?(k: string): number; holdOf?(k: string): number; showCost?: boolean; showPrice?: boolean;
 }) {
   const upd = (i: number, p: Partial<Line>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...p } : l)));
   return (
@@ -79,6 +79,7 @@ function LinesEditor({ lines, setLines, items, stockOf, holdOf, showCost }: {
               <span className="text-xs text-slate-500">
                 {stock !== null && <span className={stock < (l.qty || 0) ? 'text-rose-600 font-medium' : ''}>Tồn {stock}</span>}
                 {hold !== null && <span className={hold < (l.qty || 0) ? 'text-rose-600 font-medium' : ''}> Đang giữ {hold}</span>}
+                {showPrice && it && (hasPrice(it, l.size) ? <span> · Giá cấp {money(priceOf(it, l.size))}</span> : <> <Tag tone="rose">Chưa có giá cấp</Tag></>)}
               </span>
               {lines.length > 1 && <button type="button" className="p-2 text-slate-400 hover:text-rose-600" aria-label="Bỏ dòng" onClick={() => setLines(lines.filter((_, j) => j !== i))}><Trash2 size={16} /></button>}
             </div>
@@ -177,15 +178,21 @@ export function IssueModal({ mode, driver: d0, onClose }: { mode: 'issue' | 'ret
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const sum = driver ? sumMap.get(driver.id) : undefined;
+  const bal = balanceOf(sum);
   const holdOf = (k: string) => Number(sum?.items?.[k] || 0);
+  const kit = STANDARD_KIT.map(n => activeItems.find(i => sameName(i.name, n))).filter((x): x is UniformItem => !!x);
 
-  // Tự tính số tiền theo đơn giá cọc / giá bán của từng loại (sửa tay được)
-  const suggested = useMemo(() => lines.reduce((t, l) => {
-    const it = activeItems.find(x => x.id === l.itemId);
-    return t + (it ? (pay.kind === 'mua_dut' ? it.price : it.deposit) * (l.qty || 0) : 0);
-  }, 0), [lines, activeItems, pay.kind]);
-  useEffect(() => { if (!touched && pay.kind !== 'hoan_coc') setPay(p => ({ ...p, amount: suggested })); }, [suggested, touched, pay.kind]);
-  useEffect(() => { if (mode === 'return' && !touched && sum) setPay(p => ({ ...p, amount: Math.max(0, depositHeld(sum)) })); }, [mode, sum, touched]);
+  // Tiền = số lượng × giá cấp cho tài xế. Thu hồi: chỉ đồ loại "hoàn tiền khi trả đồ" mới được hoàn.
+  const calc = useMemo(() => {
+    const rows = lines.filter(l => l.itemId && l.qty > 0).map(l => {
+      const it = activeItems.find(x => x.id === l.itemId);
+      const price = priceOf(it, l.size);
+      const counts = mode === 'issue' || !!it?.refundable;
+      return { label: itemLabel(it?.name || '', it?.sizes.length ? l.size : ''), qty: l.qty, price, counts, refundable: !!it?.refundable, total: counts ? price * l.qty : 0 };
+    });
+    return { rows, total: rows.reduce((t, r) => t + r.total, 0), anyRefundable: rows.some(r => r.refundable) };
+  }, [lines, activeItems, mode]);
+  useEffect(() => { if (!touched) setPay(p => ({ ...p, amount: calc.total, ...(mode === 'issue' ? { kind: calc.rows.length && !calc.anyRefundable ? 'mua_dut' : 'coc' } : {}) })); }, [calc, touched, mode]);
 
   async function save() {
     setErr(null);
@@ -195,6 +202,7 @@ export function IssueModal({ mode, driver: d0, onClose }: { mode: 'issue' | 'ret
     for (const l of good) {
       const it = activeItems.find(x => x.id === l.itemId)!;
       if (it.sizes.length && !l.size) return setErr(`Chọn size cho ${it.name}.`);
+      if (mode === 'issue' && !hasPrice(it, l.size)) return setErr(`${itemLabel(it.name, l.size)} chưa có giá cấp cho tài xế. Vào "Danh mục đồ" đặt giá trước khi cấp.`);
     }
     if (withPay) { const e = payError(pay, proof); if (e) return setErr(e); }
     const k = (l: Line) => stockDocId(l.itemId, l.size);
@@ -203,16 +211,17 @@ export function IssueModal({ mode, driver: d0, onClose }: { mode: 'issue' | 'ret
       if (short.length && !confirm(`Kho không đủ: ${short.map(l => itemLabel(activeItems.find(x => x.id === l.itemId)!.name, l.size)).join(', ')}.\nVẫn cấp (tồn kho sẽ bị âm, nên nhập kho bổ sung)?`)) return;
     } else {
       const over = good.filter(l => holdOf(holdKey(l.itemId, l.size)) < l.qty);
-      if (over.length && !confirm(`${driver.name} đang giữ ít hơn số thu hồi (${over.map(l => itemLabel(activeItems.find(x => x.id === l.itemId)!.name, l.size)).join(', ')}).\nCó thể đồ được cấp trước khi dùng kho mới. Vẫn ghi?`)) return;
-      if (withPay && pay.kind === 'hoan_coc' && pay.amount > depositHeld(sum) && !confirm(`Hoàn ${money(pay.amount)} nhiều hơn số cọc đang giữ trong kho mới (${money(depositHeld(sum))}). Vẫn ghi?`)) return;
+      if (over.length && !confirm(`${driver.name} đang giữ ít hơn số thu hồi (${over.map(l => itemLabel(activeItems.find(x => x.id === l.itemId)!.name, l.size)).join(', ')}).\nVẫn ghi?`)) return;
     }
     setBusy(true);
     try {
       await recordUniform(me!, {
         moves: good.map(l => {
           const it = activeItems.find(x => x.id === l.itemId)!;
+          const size = it.sizes.length ? l.size : '';
           return {
-            type: (mode === 'issue' ? 'xuat_cho_tai_xe' : 'thu_hoi') as MoveType, date, itemId: it.id, itemName: it.name, size: it.sizes.length ? l.size : '', qty: l.qty,
+            type: (mode === 'issue' ? 'xuat_cho_tai_xe' : 'thu_hoi') as MoveType, date, itemId: it.id, itemName: it.name, size, qty: l.qty,
+            unitPrice: priceOf(it, size), refundable: !!it.refundable,
             driverId: driver.id, driverName: driver.name, driverCode: driver.code || '', note: note.trim(), ...(mode === 'return' ? { restock } : {}),
           };
         }),
@@ -230,8 +239,24 @@ export function IssueModal({ mode, driver: d0, onClose }: { mode: 'issue' | 'ret
       {!activeItems.length ? <Empty>Chưa có danh mục đồ. Vào tab "Tồn kho" → "Danh mục đồ" để tạo trước.</Empty> : (
         <div className="space-y-4">
           <Field label="Tài xế"><DriverSelect value={driver?.id || ''} onChange={setDriver} disabled={!!d0} /></Field>
-          {driver && sum && <div className="text-xs text-slate-500">Đang giữ: {holdingText(sum) || 'chưa có'} · Cọc đang giữ {money(depositHeld(sum))}</div>}
-          <LinesEditor lines={lines} setLines={setLines} items={activeItems} stockOf={mode === 'issue' ? k => stockMap.get(k) || 0 : undefined} holdOf={mode === 'return' && driver ? holdOf : undefined} />
+          {driver && sum && <div className="text-xs text-slate-500">Đang giữ: {holdingText(sum) || 'chưa có'} · {bal.owed >= 0 ? `Còn phải nộp ${money(bal.owed)}` : `Cần hoàn cho tài xế ${money(-bal.owed)}`}</div>}
+          {mode === 'issue' && kit.length === STANDARD_KIT.length && (
+            <Btn type="button" variant="outline" onClick={() => setLines(kit.map(i => ({ itemId: i.id, size: i.sizes.includes('L') ? 'L' : i.sizes[0] || '', qty: 1 })))}>
+              Bộ đồng phục chuẩn ({money(kit.reduce((t, i) => t + priceOf(i, i.sizes.includes('L') ? 'L' : i.sizes[0]), 0))}): áo khoác + thùng + mũ
+            </Btn>
+          )}
+          <LinesEditor lines={lines} setLines={setLines} items={activeItems} showPrice stockOf={mode === 'issue' ? k => stockMap.get(k) || 0 : undefined} holdOf={mode === 'return' && driver ? holdOf : undefined} />
+          {calc.rows.length > 0 && (
+            <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-sm space-y-1">
+              {calc.rows.map((r, i) => (
+                <div key={i} className="flex justify-between gap-2">
+                  <span>{r.qty} × {r.label} × {r.price ? money(r.price) : <span className="text-rose-600">chưa có giá</span>}{!r.counts && <span className="text-slate-400"> (không hoàn tiền)</span>}</span>
+                  <span className="num">{money(r.total)}</span>
+                </div>
+              ))}
+              <div className="flex justify-between font-semibold border-t border-slate-200 pt-1"><span>{mode === 'issue' ? 'Tiền đồ cấp (theo giá cấp)' : 'Tiền hoàn khi trả đồ'}</span><span className="num">{money(calc.total)}</span></div>
+            </div>
+          )}
           <div className="grid sm:grid-cols-2 gap-3">
             <Field label={mode === 'issue' ? 'Ngày cấp' : 'Ngày thu hồi'}><Input type="date" value={date} onChange={e => setDate(e.target.value)} /></Field>
             <Field label="Ghi chú"><Input value={note} onChange={e => setNote(e.target.value)} /></Field>
@@ -241,9 +266,9 @@ export function IssueModal({ mode, driver: d0, onClose }: { mode: 'issue' | 'ret
           )}
           <div className="rounded-lg border border-slate-200 p-3 space-y-3">
             <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" className="h-5 w-5 accent-amber-500" checked={withPay} onChange={e => setWithPay(e.target.checked)} />
-              {mode === 'issue' ? 'Thu tiền luôn (cọc / mua đứt)' : 'Hoàn cọc luôn'}</label>
-            {withPay && <PaymentFields p={pay} set={p => { setTouched(true); setPay(p); }} proof={proof} setProof={setProof} kinds={mode === 'issue' ? ['coc', 'mua_dut'] : ['hoan_coc']} />}
-            {withPay && mode === 'issue' && touched && suggested !== pay.amount && <button type="button" className="text-xs underline text-slate-500" onClick={() => { setTouched(false); }}>Tính lại theo đơn giá: {money(suggested)}</button>}
+              {mode === 'issue' ? 'Thu tiền luôn' : 'Hoàn tiền luôn'}</label>
+            {withPay && <PaymentFields p={pay} set={p => { if (p.amount !== pay.amount || p.kind !== pay.kind) setTouched(true); setPay(p); }} proof={proof} setProof={setProof} kinds={mode === 'issue' ? ['coc', 'mua_dut'] : ['hoan_coc']} />}
+            {withPay && touched && calc.total !== pay.amount && <button type="button" className="text-xs underline text-slate-500" onClick={() => setTouched(false)}>Tính lại theo giá cấp: {money(calc.total)}</button>}
           </div>
         </div>
       )}
@@ -298,6 +323,7 @@ export function StockModal({ mode, onClose }: { mode: 'nhap_kho' | 'hong_mat'; o
 }
 
 /* ---------------- danh mục ---------------- */
+const sizeList = (e: Partial<UniformItem>) => [...new Set((e.sizes || []).map(s => s.trim().toUpperCase()).filter(Boolean))];
 export function ItemsModal({ onClose }: { onClose(): void }) {
   const { me } = useSession();
   const { items } = useUniformBase();
@@ -307,14 +333,23 @@ export function ItemsModal({ onClose }: { onClose(): void }) {
   const list = [...items.rows].sort((a, b) => Number(b.active !== false) - Number(a.active !== false) || a.name.localeCompare(b.name, 'vi'));
   async function save() {
     if (!edit?.name?.trim()) return setErr('Nhập tên loại đồ.');
+    if (!(Number(edit.issuePrice) > 0)) return setErr('Nhập giá cấp cho tài xế (đ/cái).');
     if (items.rows.some(i => i.id !== edit.id && i.name.trim().toLowerCase() === edit.name!.trim().toLowerCase())) return setErr('Đã có loại đồ trùng tên.');
     setBusy(true); setErr(null);
     try { await saveItem(me!, edit as UniformItem); setEdit(null); } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   }
   async function seed() {
     setBusy(true);
-    try { for (const it of DEFAULT_ITEMS) await saveItem(me!, it); } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+    try { for (const it of DEFAULT_ITEMS) if (!items.rows.some(r => sameName(r.name, it.name))) await saveItem(me!, it); } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   }
+  // Loại đồ đã có (tên trùng danh mục mẫu) nhưng chưa có giá cấp: đặt giá mẫu khi người dùng bấm
+  const fillable = items.rows.filter(i => !(i.issuePrice > 0) && DEFAULT_ITEMS.some(d => sameName(d.name, i.name)));
+  async function fillPrices() {
+    setBusy(true); setErr(null);
+    try { for (const i of fillable) { const d = DEFAULT_ITEMS.find(x => sameName(x.name, i.name))!; await saveItem(me!, { ...i, issuePrice: d.issuePrice, refundable: d.refundable }); } }
+    catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+  }
+  const missingDefaults = DEFAULT_ITEMS.filter(d => !items.rows.some(r => sameName(r.name, d.name)));
   return (
     <Modal wide title="Danh mục đồ" onClose={onClose} footer={<Btn variant="ghost" onClick={onClose}>Đóng</Btn>}>
       <ErrorBox error={err} />
@@ -323,8 +358,15 @@ export function ItemsModal({ onClose }: { onClose(): void }) {
           <div className="grid sm:grid-cols-2 gap-3">
             <Field label="Tên loại đồ"><Input value={edit.name || ''} onChange={e => setEdit({ ...edit, name: e.target.value })} placeholder="VD: Áo phông" /></Field>
             <Field label="Các size" hint="Cách nhau dấu phẩy. Bỏ trống nếu không có size."><Input value={(edit.sizes || []).join(', ')} onChange={e => setEdit({ ...edit, sizes: e.target.value.split(',').map(s => s.trim()) })} placeholder="M, L, XL, XXL" /></Field>
-            <Field label="Tiền cọc / cái (đ)"><Input {...moneyInput(edit.deposit, n => setEdit({ ...edit, deposit: n }))} /></Field>
-            <Field label="Giá bán đứt / cái (đ)"><Input {...moneyInput(edit.price, n => setEdit({ ...edit, price: n }))} /></Field>
+            <Field label="Giá cấp cho tài xế / cái (đ) *" hint="Tiền tính cho tài xế khi cấp đồ. Khác giá nhập kho."><Input {...moneyInput(edit.issuePrice, n => setEdit({ ...edit, issuePrice: n }))} /></Field>
+            <label className="flex items-start gap-2 text-sm self-end pb-2"><input type="checkbox" className="h-5 w-5 accent-amber-500 mt-0.5" checked={edit.refundable !== false} onChange={e => setEdit({ ...edit, refundable: e.target.checked })} /><span>Hoàn tiền khi trả đồ<span className="block text-xs text-slate-500">Bật: tiền cấp là tiền cọc, trả đồ được hoàn. Tắt: bán đứt.</span></span></label>
+            {sizeList(edit).length > 0 && (
+              <div className="sm:col-span-2"><span className="block text-xs font-medium text-slate-600 mb-1">Giá riêng theo size (bỏ trống = dùng giá chung)</span>
+                <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">{sizeList(edit).map(s => (
+                  <Field key={s} label={'Size ' + s}><Input inputMode="numeric" placeholder={(Number(edit.issuePrice) || 0).toLocaleString('vi-VN')} value={edit.sizePrices?.[s] ? Number(edit.sizePrices[s]).toLocaleString('vi-VN') : ''}
+                    onChange={e => setEdit({ ...edit, sizePrices: { ...(edit.sizePrices || {}), [s]: Number(e.target.value.replace(/\D/g, '')) || 0 } })} /></Field>
+                ))}</div></div>
+            )}
             <Field label="Cảnh báo khi tồn dưới"><Input inputMode="numeric" value={edit.lowStock ?? 0} onChange={e => setEdit({ ...edit, lowStock: Number(e.target.value.replace(/\D/g, '')) || 0 })} /></Field>
             <label className="flex items-center gap-2 text-sm self-end pb-2"><input type="checkbox" className="h-5 w-5 accent-amber-500" checked={edit.active !== false} onChange={e => setEdit({ ...edit, active: e.target.checked })} />Đang dùng</label>
           </div>
@@ -332,17 +374,20 @@ export function ItemsModal({ onClose }: { onClose(): void }) {
         </div>
       ) : (
         <div className="space-y-3">
-          {!list.length && <div className="rounded-lg bg-amber-50 text-amber-800 text-sm p-3">Chưa có loại đồ nào. <button className="underline font-medium" disabled={busy} onClick={seed}>Tạo nhanh danh mục mẫu</button> (Áo khoác, Áo phông, Mũ, Thùng giữ nhiệt, Áo mưa — giá để 0, sửa sau).</div>}
+          {!list.length && <div className="rounded-lg bg-amber-50 text-amber-800 text-sm p-3">Chưa có loại đồ nào. <button className="underline font-medium" disabled={busy} onClick={seed}>Tạo nhanh danh mục mẫu</button> (Áo khoác 200.000đ, Thùng giữ nhiệt 200.000đ, Mũ bảo hiểm 100.000đ, Áo chile 130.000đ — đều hoàn tiền khi trả đồ).</div>}
+          {fillable.length > 0 && <div className="rounded-lg bg-rose-50 text-rose-700 text-sm p-3">{fillable.map(i => i.name).join(', ')} chưa có giá cấp. <button className="underline font-medium" disabled={busy} onClick={fillPrices}>Đặt giá mẫu ({fillable.map(i => `${i.name} ${money(DEFAULT_ITEMS.find(d => sameName(d.name, i.name))!.issuePrice)}`).join(', ')})</button></div>}
+          {list.length > 0 && missingDefaults.length > 0 && <div className="text-xs text-slate-500">Chưa có trong danh mục: {missingDefaults.map(d => `${d.name} (${money(d.issuePrice)})`).join(', ')}. <button className="underline" disabled={busy} onClick={seed}>Thêm vào</button></div>}
           <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
             {list.map(i => (
               <li key={i.id} className="px-3 py-2.5 flex items-center justify-between gap-2 cursor-pointer hover:bg-slate-50" onClick={() => setEdit(i)}>
                 <div className="min-w-0"><div className="font-medium text-sm">{i.name} {i.active === false && <Tag>Ngừng dùng</Tag>}</div>
-                  <div className="text-xs text-slate-500">{i.sizes.length ? 'Size ' + i.sizes.join(', ') : 'Không size'} · Cọc {money(i.deposit)} · Bán {money(i.price)}</div></div>
+                  <div className="text-xs text-slate-500">{[i.sizes.length ? 'Size ' + i.sizes.join(', ') : 'Không size', i.issuePrice > 0 ? `Giá cấp ${money(i.issuePrice)}${Object.keys(i.sizePrices || {}).length ? ' (có giá riêng theo size)' : ''}` : '', i.refundable !== false ? 'Hoàn tiền khi trả' : 'Bán đứt'].filter(Boolean).join(' · ')}</div>
+                  {!(i.issuePrice > 0) && <div className="mt-1"><Tag tone="rose">Chưa có giá cấp</Tag></div>}</div>
                 <span className="text-xs text-slate-400 shrink-0">Sửa</span>
               </li>
             ))}
           </ul>
-          <Btn onClick={() => setEdit({ name: '', sizes: [], deposit: 0, price: 0, lowStock: 3, active: true })}><Plus size={14} />Thêm loại đồ</Btn>
+          <Btn onClick={() => setEdit({ name: '', sizes: [], issuePrice: 0, refundable: true, lowStock: 3, active: true })}><Plus size={14} />Thêm loại đồ</Btn>
         </div>
       )}
     </Modal>
@@ -363,7 +408,8 @@ export function PaymentModal({ driver: d0, kind = 'coc', onClose }: { driver?: D
     setErr(null);
     if (!driver) return setErr('Chọn tài xế.');
     const e = payError(pay, proof); if (e) return setErr(e);
-    if (pay.kind === 'hoan_coc' && pay.amount > depositHeld(sum) && !confirm(`Hoàn ${money(pay.amount)} nhiều hơn số cọc đang giữ trong kho mới (${money(depositHeld(sum))}). Vẫn ghi?`)) return;
+    const owe = balanceOf(sum).owed;
+    if (pay.kind === 'hoan_coc' && pay.amount > Math.max(0, -owe) && !confirm(`Hoàn ${money(pay.amount)} nhiều hơn số cần hoàn cho tài xế (${money(Math.max(0, -owe))}). Vẫn ghi?`)) return;
     setBusy(true);
     try { await recordUniform(me!, { payment: toPayment(pay, driver), proofDataUrl: proof }); onClose(); } catch (x: any) { setErr(x.message); } finally { setBusy(false); }
   }
@@ -373,7 +419,7 @@ export function PaymentModal({ driver: d0, kind = 'coc', onClose }: { driver?: D
       <ErrorBox error={err} />
       <div className="space-y-4">
         <Field label="Tài xế"><DriverSelect value={driver?.id || ''} onChange={setDriver} disabled={!!d0} /></Field>
-        {driver && <div className="text-xs text-slate-500">Cọc đang giữ: {money(depositHeld(sum))}</div>}
+        {driver && <div className="text-xs text-slate-500">{balanceOf(sum).owed >= 0 ? `Còn phải nộp ${money(balanceOf(sum).owed)}` : `Cần hoàn cho tài xế ${money(-balanceOf(sum).owed)}`}</div>}
         <PaymentFields p={pay} set={setPay} proof={proof} setProof={setProof} />
       </div>
     </Modal>
@@ -458,19 +504,6 @@ export function holdingText(s?: DriverSummary | null) {
   return Object.entries(s.items).filter(([, n]) => Number(n) > 0).map(([k, n]) => `${n} ${s.labels?.[k] || k}`).join(', ');
 }
 
-export function LegacyBlock({ d }: { d: Driver }) {
-  const has = d.shirtQuantity || d.helmetQuantity || d.boxQuantity || d.uniformFeeRequired || d.uniformFeePaid || d.isRevoked;
-  if (!has) return null;
-  return (
-    <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-sm">
-      <div className="text-xs font-medium text-slate-500 mb-1">Dữ liệu cũ (ghi trong hồ sơ trước khi có kho)</div>
-      <div>Áo {d.shirtQuantity || 0}{d.shirtSize ? ` (size ${d.shirtSize})` : ''} · Mũ {d.helmetQuantity || 0} · Thùng {d.boxQuantity || 0}</div>
-      <div>Cọc phải thu {money(d.uniformFeeRequired)} · Đã thu {money(d.uniformFeePaid)}{d.paymentDate ? ` (${dateVN(d.paymentDate)})` : ''}</div>
-      {d.isRevoked && <div className="text-rose-600">Đã thu hồi {d.revocationDate ? dateVN(d.revocationDate) : ''} · Hoàn {money(d.refundAmount)}{d.revocationReasonDetail ? ` · ${d.revocationReasonDetail}` : ''}</div>}
-    </div>
-  );
-}
-
 export function DriverUniformPanel({ driver }: { driver: Driver }) {
   const { sumMap } = useUniformBase();
   const moves = useDriverMoves(driver.id);
@@ -480,6 +513,7 @@ export function DriverUniformPanel({ driver }: { driver: Driver }) {
   const [mv, setMv] = useState<StockMove | null>(null);
   const [py, setPy] = useState<UniformPayment | null>(null);
   const s = sumMap.get(driver.id);
+  const bal = balanceOf(s);
   const held = Object.entries(s?.items || {}).filter(([, n]) => Number(n) !== 0);
   const hist = useMemo(() => [
     ...moves.rows.map(m => ({ t: m.date + (m.createdAt || ''), kind: 'm' as const, m })),
@@ -488,12 +522,15 @@ export function DriverUniformPanel({ driver }: { driver: Driver }) {
   return (
     <div className="space-y-4">
       <ErrorBox error={moves.error || pays.error} />
-      <div className="grid grid-cols-3 gap-2">
-        <Card className="p-3"><div className="text-xs text-slate-500">Cọc đã nộp</div><div className="font-semibold num text-emerald-600">{money(s?.depositPaid)}</div></Card>
-        <Card className="p-3"><div className="text-xs text-slate-500">Đã hoàn</div><div className="font-semibold num">{money(s?.depositRefunded)}</div></Card>
-        <Card className="p-3"><div className="text-xs text-slate-500">Cọc đang giữ</div><div className="font-semibold num text-sky-600">{money(Math.max(0, depositHeld(s)))}</div>{depositHeld(s) < 0 && <div className="text-[11px] text-slate-500">Đã hoàn {money(-depositHeld(s))} từ cọc cũ</div>}</Card>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <Card className="p-3"><div className="text-xs text-slate-500">Tiền đồ đã cấp</div><div className="font-semibold num">{money(bal.issued)}</div>{bal.returned > 0 && <div className="text-[11px] text-slate-500">Trừ đồ trả lại {money(bal.returned)}</div>}</Card>
+        <Card className="p-3"><div className="text-xs text-slate-500">Đã nộp</div><div className="font-semibold num text-emerald-600">{money(bal.paid)}</div></Card>
+        <Card className="p-3"><div className="text-xs text-slate-500">Đã hoàn</div><div className="font-semibold num">{money(bal.refunded)}</div></Card>
+        {bal.owed >= 0
+          ? <Card className="p-3"><div className="text-xs text-slate-500">Còn phải nộp</div><div className={`font-semibold num ${bal.owed > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>{money(bal.owed)}</div></Card>
+          : <Card className="p-3"><div className="text-xs text-slate-500">Cần hoàn cho tài xế</div><div className="font-semibold num text-sky-600">{money(-bal.owed)}</div></Card>}
       </div>
-      {(s?.purchased || 0) > 0 && <div className="text-sm text-slate-600">Mua đứt: <b className="num">{money(s?.purchased)}</b></div>}
+      {bal.held > 0 && <div className="text-xs text-slate-500">Tiền đồ hoàn được khi trả (đang giữ): <b className="num">{money(bal.held)}</b></div>}
       <div>
         <div className="text-xs font-medium text-slate-500 mb-1">Đồ đang giữ</div>
         {held.length ? <div className="flex flex-wrap gap-1.5">{held.map(([k, n]) => <Tag key={k} tone={Number(n) < 0 ? 'rose' : 'emerald'}>{n} × {s?.labels?.[k] || k}</Tag>)}</div> : <div className="text-sm text-slate-400">Chưa có (theo kho mới).</div>}
@@ -503,7 +540,6 @@ export function DriverUniformPanel({ driver }: { driver: Driver }) {
         <Btn variant="outline" onClick={() => setDlg('pay')}>Thu tiền / hoàn cọc</Btn>
         <Btn variant="outline" onClick={() => setDlg('return')}>Thu hồi đồ</Btn>
       </div>
-      <LegacyBlock d={driver} />
       <div>
         <div className="flex items-center justify-between mb-1"><div className="text-xs font-medium text-slate-500">Lịch sử</div>
           <label className="text-xs text-slate-500 flex items-center gap-1"><input type="checkbox" checked={showDel} onChange={e => setShowDel(e.target.checked)} />Hiện phiếu đã xoá</label></div>

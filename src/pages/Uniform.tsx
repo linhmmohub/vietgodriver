@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Plus, Download, Package, AlertTriangle } from 'lucide-react';
-import { useDrivers, useExpenses } from '../lib/data';
+import { useDrivers } from '../lib/data';
 import { useMovesRange, usePaymentsRange } from '../lib/uniform';
 import { Card, PageHeader, Stat, Empty, money, Tag, Btn, Input, Select, Modal, ErrorBox, dateVN } from '../components/ui';
 import {
@@ -10,11 +10,11 @@ import {
 import { isActiveDriver, vnNow, attendanceCode, type Driver } from '../../shared/model';
 import {
   type StockMove, type UniformPayment, type PayKind, type PayMethod, MOVE_LABEL, PAY_KIND_LABEL, PAY_METHOD_LABEL,
-  stockDocId, itemLabel, depositHeld, toCsv,
+  stockDocId, itemLabel, balanceOf, toCsv,
 } from '../../shared/uniform';
 
-type Tab = 'kho' | 'cap' | 'thu' | 'tx' | 'cu';
-const TABS: [Tab, string][] = [['kho', 'Tồn kho'], ['cap', 'Cấp phát'], ['thu', 'Thu tiền & cọc'], ['tx', 'Theo tài xế'], ['cu', 'Tổng hợp cũ']];
+type Tab = 'kho' | 'cap' | 'thu' | 'tx';
+const TABS: [Tab, string][] = [['kho', 'Tồn kho'], ['cap', 'Cấp phát'], ['thu', 'Thu tiền & cọc'], ['tx', 'Theo tài xế']];
 
 function useRange() {
   const today = vnNow().date;
@@ -48,7 +48,6 @@ export default function Uniform() {
       {tab === 'cap' && <IssueTab />}
       {tab === 'thu' && <PaymentsTab />}
       {tab === 'tx' && <DriversTab />}
-      {tab === 'cu' && <LegacyOverview />}
     </>
   );
 }
@@ -73,6 +72,9 @@ function StockTab() {
     return out;
   }, [activeItems, stock.rows, stockMap]);
   const lowRows = rows.filter(r => r.qty <= r.low);
+  const costOf = new Map(stock.rows.map(s => [s.id, Number(s.lastCost) || 0]));
+  const stockValue = rows.reduce((t, r) => t + Math.max(0, r.qty) * (costOf.get(r.key) || 0), 0);
+  const noPrice = activeItems.filter(i => !(i.issuePrice > 0));
   const total = rows.reduce((t, r) => t + Math.max(0, r.qty), 0);
   const list = [...moves.rows].sort((a, b) => (b.date + b.createdAt).localeCompare(a.date + a.createdAt));
   const imported = list.filter(m => m.type === 'nhap_kho' && !m.deleted).reduce((t, m) => t + (m.unitCost || 0) * m.qty, 0);
@@ -87,8 +89,10 @@ function StockTab() {
         <Btn variant="outline" onClick={() => setDlg('hong_mat')}>Xuất huỷ (hỏng / mất)</Btn>
         <Btn variant="outline" onClick={() => setDlg('items')}><Package size={16} />Danh mục đồ ({items.rows.length})</Btn>
       </div>
-      <div className="grid grid-cols-2 gap-3">
+      {noPrice.length > 0 && <div className="rounded-lg bg-rose-50 text-rose-700 text-sm px-3 py-2">Chưa có giá cấp cho tài xế: <b>{noPrice.map(i => i.name).join(', ')}</b>. Chưa cấp được các loại này — bấm "Danh mục đồ" để đặt giá.</div>}
+      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
         <Stat label="Tổng số đồ trong kho" value={total} sub={`${activeItems.length} loại đang dùng`} />
+        <Stat label="Giá trị tồn kho" value={money(stockValue)} sub="Theo giá nhập gần nhất" />
         <Stat label="Sắp hết / hết hàng" value={lowRows.length} tone={lowRows.length ? 'amber' : 'slate'} sub={lowRows.slice(0, 3).map(r => itemLabel(r.item, r.size)).join(', ') || 'Không có'} />
       </div>
       <Card className="overflow-hidden">
@@ -194,8 +198,8 @@ function PaymentsTab() {
   const sum = (f: (p: UniformPayment) => boolean) => live.filter(f).reduce((t, p) => t + p.amount, 0);
   const inCoc = sum(p => p.kind === 'coc'), inBuy = sum(p => p.kind === 'mua_dut'), out = sum(p => p.kind === 'hoan_coc');
   const net = (m: PayMethod) => sum(p => p.method === m && p.kind !== 'hoan_coc') - sum(p => p.method === m && p.kind === 'hoan_coc');
-  // Hoàn cọc cho người nộp cọc trước khi có kho (ghi trong hồ sơ cũ) làm số âm: không trừ vào tổng đang giữ.
-  const held = sums.rows.reduce((t, s) => t + Math.max(0, depositHeld(s)), 0);
+  const owing = sums.rows.map(s => balanceOf(s).owed).filter(v => v > 0);
+  const owedTotal = owing.reduce((t, v) => t + v, 0);
   function csv() {
     downloadCsv(`thu-tien-coc_${from}_${to}.csv`, toCsv(['Ngày', 'Giờ', 'Tài xế', 'Mã', 'Loại', 'Hình thức', 'Số tiền', 'Người thu/trả', 'Có ảnh', 'Ghi chú', 'Người nhập', 'Đã xoá', 'Lý do xoá'],
       list.map(p => [p.date, p.time, p.driverName, p.driverCode ?? '', PAY_KIND_LABEL[p.kind], PAY_METHOD_LABEL[p.method], p.kind === 'hoan_coc' ? -p.amount : p.amount, p.collector, p.hasProof ? 'Có' : '', p.note ?? '', p.createdBy, p.deleted ? 'Có' : '', p.deletedReason ?? ''])));
@@ -210,7 +214,7 @@ function PaymentsTab() {
         <Stat label="Thu cọc trong kỳ" value={money(inCoc)} tone="emerald" sub={inBuy ? `Mua đứt ${money(inBuy)}` : undefined} />
         <Stat label="Hoàn cọc trong kỳ" value={money(out)} tone={out ? 'rose' : 'slate'} />
         <Stat label="Thực thu trong kỳ" value={money(inCoc + inBuy - out)} sub={`Tiền mặt ${money(net('tien_mat'))} · CK ${money(net('chuyen_khoan'))}`} />
-        <Stat label="Tổng cọc đang giữ" value={money(held)} tone="sky" sub="Tất cả tài xế, từ trước tới nay" />
+        <Stat label="Tài xế còn phải nộp" value={money(owedTotal)} tone={owedTotal ? 'rose' : 'slate'} sub={`${owing.length} người (tính theo giá cấp)`} />
       </div>
       <Card className="p-3 space-y-2">
         {ui}
@@ -255,14 +259,14 @@ function DriversTab() {
   const [pick, setPick] = useState<Driver | null>(null);
   const list = useMemo(() => {
     const k = q.trim().toLowerCase();
-    return rows.filter(d => d.name && (!onlyActive || isActiveDriver(d) || depositHeld(sumMap.get(d.id)) > 0) && (!k || d.name.toLowerCase().includes(k) || (d.phone || '').includes(k) || (d.code || '').toLowerCase().includes(k)))
+    return rows.filter(d => d.name && (!onlyActive || isActiveDriver(d) || balanceOf(sumMap.get(d.id)).owed !== 0 || balanceOf(sumMap.get(d.id)).held > 0) && (!k || d.name.toLowerCase().includes(k) || (d.phone || '').includes(k) || (d.code || '').toLowerCase().includes(k)))
       .sort((a, b) => a.name.localeCompare(b.name, 'vi'));
   }, [rows, q, onlyActive, sumMap]);
   return (
     <div className="space-y-3">
       <Card className="p-3 flex flex-wrap items-center gap-3">
         <Input placeholder="Tìm tên, SĐT, mã…" value={q} onChange={e => setQ(e.target.value)} className="sm:!w-64" />
-        <label className="text-sm text-slate-600 flex items-center gap-2"><input type="checkbox" className="h-4 w-4" checked={onlyActive} onChange={e => setOnlyActive(e.target.checked)} />Chỉ người đang làm (và người còn giữ cọc)</label>
+        <label className="text-sm text-slate-600 flex items-center gap-2"><input type="checkbox" className="h-4 w-4" checked={onlyActive} onChange={e => setOnlyActive(e.target.checked)} />Chỉ người đang làm (và người còn tiền chưa xong)</label>
       </Card>
       <Card className="overflow-hidden">
         {!list.length ? <Empty>Không có tài xế.</Empty> : (
@@ -274,11 +278,12 @@ function DriversTab() {
                 <li key={d.id} className="px-4 py-2.5 text-sm flex items-center justify-between gap-3 cursor-pointer hover:bg-slate-50" onClick={() => setPick(d)}>
                   <div className="min-w-0">
                     <div className="font-medium">{d.name} <span className="text-slate-400 font-normal">{attendanceCode(d)}</span> {!isActiveDriver(d) && <Tag>Đã nghỉ</Tag>}</div>
-                    <div className="text-xs text-slate-500 truncate">{h || (d.shirtQuantity || d.helmetQuantity || d.boxQuantity ? `Dữ liệu cũ: áo ${d.shirtQuantity || 0}, mũ ${d.helmetQuantity || 0}, thùng ${d.boxQuantity || 0}` : 'Chưa cấp đồ')}</div>
+                    <div className="text-xs text-slate-500 truncate">{h || 'Chưa cấp đồ'}</div>
                   </div>
                   <div className="text-right shrink-0">
-                    <div className="num font-medium text-sky-700">{money(Math.max(0, depositHeld(s)))}</div>
-                    <div className="text-[11px] text-slate-400">cọc đang giữ</div>
+                    {(() => { const b = balanceOf(s); return b.owed >= 0
+                      ? <><div className={`num font-medium ${b.owed > 0 ? 'text-rose-600' : 'text-slate-500'}`}>{money(b.owed)}</div><div className="text-[11px] text-slate-400">còn phải nộp</div></>
+                      : <><div className="num font-medium text-sky-700">{money(-b.owed)}</div><div className="text-[11px] text-slate-400">cần hoàn lại</div></>; })()}
                   </div>
                 </li>
               );
@@ -288,62 +293,5 @@ function DriversTab() {
       </Card>
       {pick && <Modal wide title={driverLabel(pick)} onClose={() => setPick(null)}><DriverUniformPanel driver={pick} /></Modal>}
     </div>
-  );
-}
-
-/* ================= Tổng hợp cũ (từ hồ sơ tài xế) ================= */
-function LegacyOverview() {
-  const drivers = useDrivers();
-  const expenses = useExpenses();
-  const s = useMemo(() => {
-    const all = drivers.rows;
-    const sum = (f: (d: Driver) => number, list = all) => list.reduce((t, d) => t + (Number(f(d)) || 0), 0);
-    const active = all.filter(isActiveDriver);
-    const required = sum(d => d.uniformFeeRequired || 0);
-    const paid = sum(d => d.uniformFeePaid || 0);
-    const refunded = sum(d => d.refundAmount || 0, all.filter(d => d.isRevoked));
-    const spent = expenses.rows.reduce((t, e) => t + (Number(e.amount) || 0), 0);
-    const debtors = all.filter(d => !d.isRevoked && (d.uniformFeeRequired || 0) > (d.uniformFeePaid || 0))
-      .sort((a, b) => ((b.uniformFeeRequired || 0) - (b.uniformFeePaid || 0)) - ((a.uniformFeeRequired || 0) - (a.uniformFeePaid || 0)));
-    const missingKit = active.filter(d => !(d.shirtQuantity || 0) || !(d.helmetQuantity || 0) || !(d.boxQuantity || 0));
-    return {
-      shirts: sum(d => d.shirtQuantity || 0, active), helmets: sum(d => d.helmetQuantity || 0, active), boxes: sum(d => d.boxQuantity || 0, active),
-      required, paid, refunded, spent, fund: paid - refunded - spent, debtors, missingKit, revoked: all.filter(d => d.isRevoked),
-    };
-  }, [drivers.rows, expenses.rows]);
-
-  return (
-    <>
-      <div className="rounded-lg bg-slate-100 text-slate-600 text-sm px-3 py-2 mb-4">Số liệu ghi tay trong hồ sơ tài xế trước khi có kho. Giữ nguyên để đối chiếu, không tự đổi.</div>
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
-        <Stat label="Cọc đã thu" value={money(s.paid)} tone="emerald" sub={`Phải thu ${money(s.required)}`} />
-        <Stat label="Còn nợ cọc" value={money(Math.max(0, s.required - s.paid))} tone={s.required > s.paid ? 'rose' : 'slate'} sub={`${s.debtors.length} người`} />
-        <Stat label="Đã hoàn cọc" value={money(s.refunded)} sub={`${s.revoked.length} hồ sơ thu hồi`} />
-        <Stat label="Quỹ còn lại" value={money(s.fund)} tone="sky" sub={`Đã chi ${money(s.spent)}`} />
-      </div>
-      <div className="grid grid-cols-3 gap-3 mb-6">
-        <Stat label="Áo đã cấp" value={s.shirts} /><Stat label="Mũ đã cấp" value={s.helmets} /><Stat label="Thùng đã cấp" value={s.boxes} />
-      </div>
-      <div className="grid lg:grid-cols-2 gap-4">
-        <Card>
-          <div className="px-4 py-3 border-b border-slate-200 font-medium">Còn nợ cọc ({s.debtors.length})</div>
-          {s.debtors.length === 0 ? <Empty>Không ai nợ.</Empty> : (
-            <ul className="divide-y divide-slate-100">{s.debtors.map(d => (
-              <li key={d.id} className="px-4 py-2 flex justify-between text-sm"><span>{d.name} <span className="text-slate-400">{d.code}</span></span><span className="text-rose-600 num">{money((d.uniformFeeRequired || 0) - (d.uniformFeePaid || 0))}</span></li>
-            ))}</ul>
-          )}
-        </Card>
-        <Card>
-          <div className="px-4 py-3 border-b border-slate-200 font-medium">Chưa đủ áo, mũ, thùng ({s.missingKit.length})</div>
-          {s.missingKit.length === 0 ? <Empty>Ai cũng đủ đồ.</Empty> : (
-            <ul className="divide-y divide-slate-100">{s.missingKit.map(d => (
-              <li key={d.id} className="px-4 py-2 flex justify-between items-center text-sm gap-2"><span>{d.name}</span><span className="flex gap-1">
-                {!(d.shirtQuantity || 0) && <Tag tone="amber">Thiếu áo</Tag>}{!(d.helmetQuantity || 0) && <Tag tone="amber">Thiếu mũ</Tag>}{!(d.boxQuantity || 0) && <Tag tone="amber">Thiếu thùng</Tag>}
-              </span></li>
-            ))}</ul>
-          )}
-        </Card>
-      </div>
-    </>
   );
 }

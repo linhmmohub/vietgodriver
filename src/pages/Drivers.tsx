@@ -3,6 +3,8 @@ import { Plus, Search, AlertTriangle } from 'lucide-react';
 import { useDrivers, useDriverAttendance, saveDriver, setResigned, nextDriverCode } from '../lib/data';
 import { useSession } from '../lib/session';
 import { DriverUniformPanel } from '../components/UniformParts';
+import { useDriverSummaries } from '../lib/uniform';
+import { balanceOf } from '../../shared/uniform';
 import { Card, PageHeader, Btn, Input, Select, Field, Modal, Tag, Empty, money, dateVN, timeVN, StatusPill, ErrorBox } from '../components/ui';
 import { isActiveDriver, isResigned, attendanceCode, digits, AREAS, type Driver } from '../../shared/model';
 
@@ -14,6 +16,8 @@ const inGroup = (d: Driver, g: Group) => g === 'all' || (g === 'exempt' ? isActi
 
 export default function Drivers() {
   const drivers = useDrivers();
+  const summaries = useDriverSummaries();
+  const sumMap = useMemo(() => new Map(summaries.rows.map(s => [s.id, s])), [summaries.rows]);
   const [group, setGroup] = useState<Group>('active');
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<Driver | 'new' | null>(null);
@@ -59,7 +63,7 @@ export default function Drivers() {
           {/* Điện thoại: mỗi tài xế một thẻ, bấm để mở hồ sơ */}
           <ul className="sm:hidden divide-y divide-slate-100">
             {list.map(d => {
-              const debt = (d.uniformFeeRequired || 0) - (d.uniformFeePaid || 0);
+              const debt = Math.max(0, balanceOf(sumMap.get(d.id)).owed);
               const g = groupOf(d);
               return (
                 <li key={d.id}>
@@ -69,7 +73,7 @@ export default function Drivers() {
                         <div className="text-xs text-slate-500 num">{d.code} · {d.phone} · mã <b className="font-medium text-slate-700">{attendanceCode(d)}</b>{d.zaloUserId && <span className="ml-1 text-emerald-600 whitespace-nowrap">● gắn Zalo</span>}</div></div>
                       <div className="shrink-0">{g === 'active' && d.attendanceExempt ? <Tag tone="amber">Không thường xuyên</Tag> : g === 'active' ? <Tag tone="emerald">{d.workingType === 'parttime' ? 'Bán thời gian' : 'Toàn thời gian'}</Tag> : g === 'pending' ? <Tag tone="amber">Chờ duyệt</Tag> : g === 'revoked' ? <Tag tone="rose">Thu hồi</Tag> : <Tag>Đã nghỉ</Tag>}</div>
                     </div>
-                    <div className="mt-0.5 text-xs text-slate-500">{d.licensePlate || 'Chưa có biển số'}{debt > 0 && <span className="ml-2 text-rose-600">Nợ cọc {money(debt)}</span>}</div>
+                    <div className="mt-0.5 text-xs text-slate-500">{d.licensePlate || 'Chưa có biển số'}{debt > 0 && <span className="ml-2 text-rose-600">Còn nộp tiền đồ {money(debt)}</span>}</div>
                   </button>
                 </li>
               );
@@ -78,11 +82,11 @@ export default function Drivers() {
           <div className="hidden sm:block overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-slate-50 text-xs text-slate-500 text-left">
-                <tr><th className="px-4 py-2.5 font-medium">Mã</th><th className="px-3 font-medium">Họ tên</th><th className="px-3 font-medium">SĐT</th><th className="px-3 font-medium">Mã Zalo</th><th className="px-3 font-medium hidden md:table-cell">Biển số</th><th className="px-3 font-medium hidden md:table-cell">Cọc</th><th className="px-3 font-medium">Tình trạng</th></tr>
+                <tr><th className="px-4 py-2.5 font-medium">Mã</th><th className="px-3 font-medium">Họ tên</th><th className="px-3 font-medium">SĐT</th><th className="px-3 font-medium">Mã Zalo</th><th className="px-3 font-medium hidden md:table-cell">Biển số</th><th className="px-3 font-medium hidden md:table-cell">Còn nộp tiền đồ</th><th className="px-3 font-medium">Tình trạng</th></tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {list.map(d => {
-                  const debt = (d.uniformFeeRequired || 0) - (d.uniformFeePaid || 0);
+                  const debt = Math.max(0, balanceOf(sumMap.get(d.id)).owed);
                   const g = groupOf(d);
                   return (
                     <tr key={d.id} className="hover:bg-slate-50 cursor-pointer" onClick={() => setEditing(d)}>
@@ -91,7 +95,7 @@ export default function Drivers() {
                       <td className="px-3 num">{d.phone}</td>
                       <td className="px-3 num font-medium">{attendanceCode(d)}{d.zaloUserId && <span title={`Đã gắn Zalo: ${d.zaloBoundName || ''}`} className="ml-1 text-emerald-600 text-xs">● gắn</span>}</td>
                       <td className="px-3 hidden md:table-cell">{d.licensePlate || '–'}</td>
-                      <td className="px-3 hidden md:table-cell num">{debt > 0 ? <span className="text-rose-600">Nợ {money(debt)}</span> : money(d.uniformFeePaid)}</td>
+                      <td className="px-3 hidden md:table-cell num">{debt > 0 ? <span className="text-rose-600">{money(debt)}</span> : '–'}</td>
                       <td className="px-3">{g === 'active' && d.attendanceExempt ? <Tag tone="amber">Không làm thường xuyên</Tag> : g === 'active' ? <Tag tone="emerald">{d.workingType === 'parttime' ? 'Bán thời gian' : 'Toàn thời gian'}</Tag> : g === 'pending' ? <Tag tone="amber">Chờ duyệt</Tag> : g === 'revoked' ? <Tag tone="rose">Thu hồi</Tag> : <Tag>Đã nghỉ{(d as any).resignedAt ? ' ' + dateVN(String((d as any).resignedAt).slice(0, 10)) : ''}</Tag>}</td>
                     </tr>
                   );
@@ -108,8 +112,7 @@ export default function Drivers() {
 
 const blank = (code: string): Partial<Driver> => ({
   code, name: '', phone: '', licensePlate: '', joinDate: new Date().toISOString().slice(0, 10), workingType: 'fulltime', approvalStatus: 'approved',
-  hasShirt: false, shirtSize: 'L', shirtQuantity: 0, hasHelmet: false, helmetQuantity: 0, hasDeliveryBox: false, boxQuantity: 0,
-  uniformFeeRequired: 500000, uniformFeePaid: 0, isRevoked: false, refundAmount: 0, generalNote: '',
+  isRevoked: false, generalNote: '',
 });
 
 function DriverModal({ driver, all, onClose }: { driver: Driver | null; all: Driver[]; onClose(): void }) {
@@ -133,7 +136,7 @@ function DriverModal({ driver, all, onClose }: { driver: Driver | null; all: Dri
     setBusy(true);
     try {
       const { id: _i, ...rest } = f as Driver;
-      const data = { ...rest, id: driver?.id, name: f.name!.trim(), hasShirt: (f.shirtQuantity || 0) > 0, hasHelmet: (f.helmetQuantity || 0) > 0, hasDeliveryBox: (f.boxQuantity || 0) > 0 };
+      const data = { ...rest, id: driver?.id, name: f.name!.trim() };
       if (isAdmin) {
         await saveDriver(me!, data, !driver);
       } else {
@@ -199,40 +202,13 @@ function DriverModal({ driver, all, onClose }: { driver: Driver | null; all: Dri
           <Field label="Tên Zalo (nếu khác tên thật)"><Input value={f.zaloName || ''} onChange={e => set('zaloName', e.target.value)} /></Field>
           {driver && <ZaloBinding driver={driver} isAdmin={isAdmin} onDone={onClose} />}
           {driver && !resigned && <ExemptToggle driver={driver} isAdmin={isAdmin} onDone={onClose} />}
+          {f.isRevoked && <label className="sm:col-span-2 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 flex items-center justify-between gap-2">Hồ sơ đang đánh dấu "Thu hồi" (không điểm danh được).{isAdmin && <span className="flex items-center gap-1 whitespace-nowrap"><input type="checkbox" className="h-5 w-5 accent-rose-600" checked={!!f.isRevoked} onChange={e => set('isRevoked', e.target.checked)} />Giữ đánh dấu</span>}</label>}
           {resigned && <div className="sm:col-span-2 rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-600">Đã nghỉ việc{(driver as any).resignedAt ? ' từ ' + dateVN(String((driver as any).resignedAt).slice(0, 10)) : ''}{(driver as any).resignedReason ? ': ' + (driver as any).resignedReason : ''}. Không hiện trong điểm danh và bot Zalo.</div>}
           <div className="sm:col-span-2"><Field label="Ghi chú"><Input value={f.generalNote || ''} onChange={e => set('generalNote', e.target.value)} /></Field></div>
         </div>
       )}
       {tab === 'uniform' && (
-        <div className="space-y-4">
-          {driver ? <DriverUniformPanel driver={driver} /> : <div className="rounded-lg bg-amber-50 text-amber-800 text-sm px-3 py-2">Lưu hồ sơ trước, sau đó cấp đồ và thu cọc tại đây hoặc ở trang Đồng phục & cọc.</div>}
-          <details className="rounded-lg border border-slate-200 p-3" open={!driver}>
-          <summary className="text-sm font-medium text-slate-600 cursor-pointer">Dữ liệu cũ trong hồ sơ (sửa tay, bấm Lưu hồ sơ)</summary>
-          <div className="space-y-4 mt-3">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <Field label="Số áo"><Input inputMode="numeric" value={f.shirtQuantity ?? 0} onChange={num('shirtQuantity')} /></Field>
-            <Field label="Size áo"><Select value={f.shirtSize || 'L'} onChange={e => set('shirtSize', e.target.value)}>{['S', 'M', 'L', 'XL', 'XXL', '3XL'].map(s => <option key={s}>{s}</option>)}</Select></Field>
-            <Field label="Số mũ"><Input inputMode="numeric" value={f.helmetQuantity ?? 0} onChange={num('helmetQuantity')} /></Field>
-            <Field label="Số thùng"><Input inputMode="numeric" value={f.boxQuantity ?? 0} onChange={num('boxQuantity')} /></Field>
-          </div>
-          <div className="grid sm:grid-cols-3 gap-3">
-            <Field label="Cọc phải thu (đ)"><Input inputMode="numeric" value={(f.uniformFeeRequired || 0).toLocaleString('vi-VN')} onChange={num('uniformFeeRequired')} /></Field>
-            <Field label="Cọc đã thu (đ)"><Input inputMode="numeric" value={(f.uniformFeePaid || 0).toLocaleString('vi-VN')} onChange={num('uniformFeePaid')} /></Field>
-            <Field label="Còn nợ"><div className={`py-2 text-sm font-medium num ${(f.uniformFeeRequired || 0) > (f.uniformFeePaid || 0) ? 'text-rose-600' : 'text-emerald-600'}`}>{money(Math.max(0, (f.uniformFeeRequired || 0) - (f.uniformFeePaid || 0)))}</div></Field>
-          </div>
-          <div className={`rounded-lg border p-3 space-y-3 ${f.isRevoked ? 'border-rose-200 bg-rose-50' : 'border-slate-200'}`}>
-            <label className="flex items-center justify-between text-sm font-medium">Thu hồi đồng phục (vi phạm / nghỉ việc)<input type="checkbox" className="h-5 w-5 accent-rose-600" checked={!!f.isRevoked} onChange={e => set('isRevoked', e.target.checked)} /></label>
-            {f.isRevoked && (
-              <div className="grid sm:grid-cols-3 gap-3">
-                <Field label="Ngày thu hồi"><Input type="date" value={f.revocationDate || ''} onChange={e => set('revocationDate', e.target.value)} /></Field>
-                <Field label="Hoàn lại (đ)"><Input inputMode="numeric" value={(f.refundAmount || 0).toLocaleString('vi-VN')} onChange={num('refundAmount')} /></Field>
-                <Field label="Lý do"><Input value={f.revocationReasonDetail || ''} onChange={e => set('revocationReasonDetail', e.target.value)} /></Field>
-              </div>
-            )}
-          </div>
-          </div>
-          </details>
-        </div>
+        driver ? <DriverUniformPanel driver={driver} /> : <div className="rounded-lg bg-amber-50 text-amber-800 text-sm px-3 py-2">Lưu hồ sơ trước, sau đó cấp đồ và thu tiền tại đây hoặc ở trang Đồng phục & cọc.</div>
       )}
       {tab === 'history' && driver && <History driverId={driver.id} />}
     </Modal>

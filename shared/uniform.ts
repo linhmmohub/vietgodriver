@@ -17,10 +17,15 @@ export interface UniformItem {
   name: string;
   /** Các size (áo). Bỏ trống nếu không có size (thùng, mũ...). */
   sizes: string[];
-  /** Tiền cọc mặc định / 1 cái */
-  deposit: number;
-  /** Giá bán đứt / 1 cái (nếu có) */
-  price: number;
+  /** Giá cấp cho tài xế / 1 cái (bắt buộc trước khi cấp). Khác giá nhập. */
+  issuePrice: number;
+  /** Giá cấp riêng theo size (nếu khác giá chung) */
+  sizePrices?: Record<string, number>;
+  /** Tài xế trả đồ thì hoàn lại tiền (tiền cọc). Tắt = bán đứt, không hoàn. */
+  refundable: boolean;
+  /** Trường của bản đầu, không còn dùng */
+  deposit?: number;
+  price?: number;
   /** Cảnh báo khi tồn dưới mức này */
   lowStock: number;
   active: boolean;
@@ -45,6 +50,10 @@ export interface StockMove {
   size: string; // '' nếu không có size
   qty: number; // luôn > 0
   unitCost?: number; // nhập kho: đơn giá nhập
+  /** cấp / thu hồi: giá cấp cho tài xế lúc ghi phiếu */
+  unitPrice?: number;
+  /** cấp / thu hồi: đồ loại hoàn tiền khi trả */
+  refundable?: boolean;
   supplier?: string;
   driverId?: string;
   driverName?: string;
@@ -87,14 +96,23 @@ export interface UniformPayment {
   deletedReason?: string;
 }
 
-export interface StockRow { id: string; itemId: string; itemName: string; size: string; qty: number; updatedAt?: string }
+export interface StockRow { id: string; itemId: string; itemName: string; size: string; qty: number; lastCost?: number; updatedAt?: string }
 export interface DriverSummary {
   id: string; // = driverId
   driverId: string;
   driverName?: string;
+  /** Tiền tài xế nộp (loại "Nộp cọc") */
   depositPaid?: number;
+  /** Tiền hoàn lại cho tài xế */
   depositRefunded?: number;
+  /** Tiền tài xế nộp (loại "Mua đứt") */
   purchased?: number;
+  /** Tổng tiền đồ đã cấp theo giá cấp */
+  issuedValue?: number;
+  /** Tiền đồ được trừ khi trả lại (chỉ đồ hoàn tiền) */
+  returnedValue?: number;
+  /** Tiền đồ hoàn được mà tài xế đang giữ (đồ loại hoàn tiền) */
+  refundableHeld?: number;
   /** key = holdKey(itemId, size) -> số đang giữ */
   items?: Record<string, number>;
   /** key -> tên hiển thị "Áo phông (L)" */
@@ -127,13 +145,33 @@ export function payDelta(p: Pick<UniformPayment, 'kind' | 'amount'>) {
   const a = Math.abs(Number(p.amount) || 0);
   return { depositPaid: p.kind === 'coc' ? a : 0, depositRefunded: p.kind === 'hoan_coc' ? a : 0, purchased: p.kind === 'mua_dut' ? a : 0 };
 }
-export const depositHeld = (s?: Partial<DriverSummary> | null) => (s?.depositPaid || 0) - (s?.depositRefunded || 0);
+
+/** Giá cấp của 1 cái theo size (0 = chưa đặt giá). */
+export const priceOf = (it: Pick<UniformItem, 'issuePrice' | 'sizePrices'> | undefined, size?: string) =>
+  !it ? 0 : Number((size && it.sizePrices?.[size.trim().toUpperCase()]) || it.issuePrice || 0);
+export const hasPrice = (it: UniformItem | undefined, size?: string) => priceOf(it, size) > 0;
+/** Tiền đồ / số tiền tài xế thay đổi khi ghi 1 phiếu cấp / thu hồi. */
+export function valueDelta(m: Pick<StockMove, 'type' | 'qty' | 'unitPrice' | 'refundable'>) {
+  const v = Math.abs(Number(m.qty) || 0) * (Number(m.unitPrice) || 0);
+  if (m.type === 'xuat_cho_tai_xe') return { issuedValue: v, returnedValue: 0, refundableHeld: m.refundable ? v : 0 };
+  if (m.type === 'thu_hoi' && m.refundable) return { issuedValue: 0, returnedValue: v, refundableHeld: -v };
+  return { issuedValue: 0, returnedValue: 0, refundableHeld: 0 };
+}
+/** Tổng tài xế đã nộp, đã được hoàn, và còn phải nộp (âm = công ty phải hoàn lại cho tài xế). */
+export function balanceOf(s?: Partial<DriverSummary> | null) {
+  const paid = (s?.depositPaid || 0) + (s?.purchased || 0);
+  const refunded = s?.depositRefunded || 0;
+  const issued = s?.issuedValue || 0;
+  const returned = s?.returnedValue || 0;
+  return { issued, returned, paid, refunded, owed: issued - returned - paid + refunded, held: s?.refundableHeld || 0 };
+}
 
 /** Tính lại từ lịch sử (dùng để kiểm tra / đối chiếu bảng tổng). */
 export function rebuild(moves: StockMove[], payments: UniformPayment[]) {
   const stock = new Map<string, number>();
   const hold = new Map<string, Map<string, number>>();
-  const money = new Map<string, { depositPaid: number; depositRefunded: number; purchased: number }>();
+  const money = new Map<string, { depositPaid: number; depositRefunded: number; purchased: number; issuedValue: number; returnedValue: number; refundableHeld: number }>();
+  const mget = (id: string) => { let t = money.get(id); if (!t) { t = { depositPaid: 0, depositRefunded: 0, purchased: 0, issuedValue: 0, returnedValue: 0, refundableHeld: 0 }; money.set(id, t); } return t; };
   for (const m of moves) {
     if (m.deleted) continue;
     const k = holdKey(m.itemId, m.size);
@@ -142,25 +180,28 @@ export function rebuild(moves: StockMove[], payments: UniformPayment[]) {
       const h = hold.get(m.driverId) || new Map<string, number>();
       h.set(k, (h.get(k) || 0) + holdDelta(m));
       hold.set(m.driverId, h);
+      const v = valueDelta(m);
+      if (v.issuedValue || v.returnedValue || v.refundableHeld) { const t = mget(m.driverId); t.issuedValue += v.issuedValue; t.returnedValue += v.returnedValue; t.refundableHeld += v.refundableHeld; }
     }
   }
   for (const p of payments) {
     if (p.deleted) continue;
-    const t = money.get(p.driverId) || { depositPaid: 0, depositRefunded: 0, purchased: 0 };
+    const t = mget(p.driverId);
     const d = payDelta(p);
     t.depositPaid += d.depositPaid; t.depositRefunded += d.depositRefunded; t.purchased += d.purchased;
-    money.set(p.driverId, t);
   }
   return { stock, hold, money };
 }
 
 export const DEFAULT_ITEMS: Omit<UniformItem, 'id'>[] = [
-  { name: 'Áo khoác', sizes: ['M', 'L', 'XL', 'XXL', '3XL'], deposit: 0, price: 0, lowStock: 5, active: true },
-  { name: 'Áo phông', sizes: ['M', 'L', 'XL', 'XXL', '3XL'], deposit: 0, price: 0, lowStock: 5, active: true },
-  { name: 'Mũ bảo hiểm', sizes: [], deposit: 0, price: 0, lowStock: 3, active: true },
-  { name: 'Thùng giữ nhiệt', sizes: [], deposit: 0, price: 0, lowStock: 3, active: true },
-  { name: 'Áo mưa', sizes: [], deposit: 0, price: 0, lowStock: 3, active: true },
+  { name: 'Áo khoác', sizes: ['M', 'L', 'XL', 'XXL', '3XL'], issuePrice: 200000, refundable: true, lowStock: 5, active: true },
+  { name: 'Thùng giữ nhiệt', sizes: [], issuePrice: 200000, refundable: true, lowStock: 3, active: true },
+  { name: 'Mũ bảo hiểm', sizes: [], issuePrice: 100000, refundable: true, lowStock: 3, active: true },
+  { name: 'Áo chile', sizes: ['M', 'L', 'XL', 'XXL', '3XL'], issuePrice: 130000, refundable: true, lowStock: 5, active: true },
 ];
+/** Bộ đồng phục chuẩn (thay khoản cọc 500.000đ trước đây): áo khoác + thùng + mũ. */
+export const STANDARD_KIT = ['Áo khoác', 'Thùng giữ nhiệt', 'Mũ bảo hiểm'];
+export const sameName = (a?: string, b?: string) => (a || '').trim().toLowerCase().normalize('NFC') === (b || '').trim().toLowerCase().normalize('NFC');
 
 /** Xuất CSV mở được bằng Excel (có BOM, dấu phẩy, bọc ngoặc kép). */
 export function toCsv(header: string[], rows: (string | number | undefined | null)[][]) {
