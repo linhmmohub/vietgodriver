@@ -5,11 +5,14 @@ import { adminDb } from '../api/_lib/admin.ts';
 import { syncBotRecords, webChangesSince } from '../api/_lib/core.ts';
 import { attendanceDocId, addDays, vnToday, type BotRecord } from '../shared/model.ts';
 
-const db = adminDb();
+// CHỈ chạy trên Firebase Emulator: không có FIRESTORE_EMULATOR_HOST thì bỏ qua (tránh ghi vào dữ liệu thật)
+const onEmulator = !!process.env.FIRESTORE_EMULATOR_HOST;
+const db = onEmulator ? adminDb() : (null as any);
 const today = vnToday();
 const day = addDays(today, -2);
 
 before(async () => {
+  if (!onEmulator) return;
   await db.collection('drivers').doc('t1').set({ id: 't1', code: 'TX-101', name: 'Tài Xế Giờ Giấc', phone: '0395987438', approvalStatus: 'pending', isRevoked: false, updatedAt: '2026-01-01' }); // 'pending': không lẫn vào danh sách tài xế của test khác
 });
 
@@ -18,7 +21,7 @@ const rec = (over: Partial<BotRecord> = {}): BotRecord => ({
   checkInTime: '08:05:00', status: 'on_time', workHoursExpected: '6h - 14h', registeredHours: '6h - 14h', firstSeenTime: '08:05:00', ...over,
 });
 
-test('giờ giấc: bot gửi khung đăng ký / giờ báo online, quản lý đánh dấu, bot nhận lại', async () => {
+test('giờ giấc: bot gửi khung đăng ký / giờ báo online, quản lý đánh dấu, bot nhận lại', { skip: !onEmulator && 'chỉ chạy trên Firebase Emulator' }, async () => {
   assert.equal((await syncBotRecords(db, [rec()]))[0].result, 'written');
   const ref = db.collection('driver_attendance').doc(attendanceDocId(day, 't1'));
   let doc = (await ref.get()).data()!;
