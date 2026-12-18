@@ -49,6 +49,7 @@ export async function driversForBot(db: Firestore) {
 
 const BOT_FIELDS: (keyof Attendance)[] = [
   'status', 'checkInTime', 'checkOutTime', 'timeRange', 'late', 'lateMinutes', 'dispatchLocked', 'note', 'shift',
+  'registeredRange', 'firstSeenAt', 'preRegistered', 'autoOffline', 'timingAdviceAt',
 ];
 const fingerprint = (a: Partial<Attendance>) =>
   createHash('sha1').update(JSON.stringify(BOT_FIELDS.map(k => a[k] ?? null))).digest('hex').slice(0, 16);
@@ -247,7 +248,8 @@ export async function unbindZalo(db: Firestore, who: { uid: string; name: string
 /** Thay đổi do quản lý làm trên web (khoá/mở khoá, đổi trạng thái) để bot áp dụng lại. */
 export async function webChangesSince(db: Firestore, sinceIso: string, now = new Date()) {
   const today = vnToday(now);
-  const dates = [addDays(today, -1), today, addDays(today, 1)];
+  // 7 ngày gần nhất: Quản lý có thể đánh dấu sai giờ cho mấy ngày trước (bot dùng để đếm 3 ngày sai liên tiếp)
+  const dates = [-7, -6, -5, -4, -3, -2, -1, 0, 1].map(n => addDays(today, n));
   // Có mốc lần trước: chỉ đọc bản ghi đổi sau mốc đó (trước đây đọc lại cả 3 ngày mỗi phút => hết hạn mức Firebase)
   const snap = sinceIso && !Number.isNaN(Date.parse(sinceIso))
     ? await db.collection(COL.attendance).where('updatedAt', '>', sinceIso).limit(500).get()
@@ -259,6 +261,7 @@ export async function webChangesSince(db: Firestore, sinceIso: string, now = new
     .map(a => ({
       id: a.id, driverId: a.driverId, driverName: a.driverName, driverPhone: a.driverPhone, date: a.date,
       status: a.status, dispatchLocked: !!a.dispatchLocked, note: a.note || '', updatedAt: a.updatedAt, updatedBy: a.updatedBy,
+      timingFlag: a.timingFlag || null,
     }));
 }
 

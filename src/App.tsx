@@ -1,11 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { LayoutDashboard, Users, CalendarCheck, Shirt, Wallet, Settings as Cog, LogOut, Bot, ClipboardCheck } from 'lucide-react';
+import { LayoutDashboard, Users, CalendarCheck, Shirt, Wallet, Settings as Cog, LogOut, Bot, ClipboardCheck, Clock } from 'lucide-react';
 import { SessionProvider, useSession } from './lib/session';
 import { useBotStatus, useDrivers } from './lib/data';
 import { Btn, Field, Input, Card, ErrorBox } from './components/ui';
 import Dashboard from './pages/Dashboard';
 import Drivers from './pages/Drivers';
 import AttendancePage from './pages/Attendance';
+import TimingPage from './pages/Timing';
 import Uniform from './pages/Uniform';
 import Expenses from './pages/Expenses';
 import SettingsPage from './pages/Settings';
@@ -14,6 +15,7 @@ import Approvals, { usePendingCount } from './pages/Approvals';
 const PAGES = [
   { id: 'tong-quan', label: 'Hôm nay', icon: LayoutDashboard, el: Dashboard },
   { id: 'diem-danh', label: 'Điểm danh', icon: CalendarCheck, el: AttendancePage },
+  { id: 'gio-giac', label: 'Giờ giấc', icon: Clock, el: TimingPage },
   { id: 'tai-xe', label: 'Tài xế', icon: Users, el: Drivers },
   { id: 'cho-duyet', label: 'Chờ duyệt', icon: ClipboardCheck, el: Approvals },
   { id: 'dong-phuc', label: 'Đồng phục & cọc', icon: Shirt, el: Uniform },
@@ -85,7 +87,7 @@ function Shell() {
           <Page />
         </div>
       </main>
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 grid grid-cols-7">
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 grid grid-cols-8">
         {PAGES.map(p => (
           <a key={p.id} href={'#' + p.id} className={`relative flex flex-col items-center gap-0.5 py-2 text-[10px] ${page.id === p.id ? 'text-amber-600' : 'text-slate-500'}`}>
             <p.icon size={20} />{p.label.split(' ')[0]}{badge(p.id, true)}

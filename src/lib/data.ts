@@ -5,7 +5,7 @@ import {
 import { db } from './firebase';
 import { friendlyError } from './errors';
 import {
-  COL, type Attendance, type AttendanceEvent, type Driver, type Expense, type DayStatus, attendanceDocId, digits, ZALO_BIND_FIELDS, EXEMPT_FIELDS,
+  COL, type Attendance, type AttendanceEvent, type Driver, type Expense, type DayStatus, type TimingFlagType, attendanceDocId, digits, ZALO_BIND_FIELDS, EXEMPT_FIELDS, TIMING_FLAG_LABEL,
 } from '../../shared/model';
 import type { Me } from './session';
 
@@ -132,6 +132,15 @@ export async function setAttendance(me: Me, driver: Driver, date: string, patch:
     status, occurredAt: t, note: patch.note || patch.lockReason || '', recordedBy: 'dispatcher', actor: me.name,
   };
   await setDoc(doc(db, COL.events, ev.id), ev);
+}
+
+/** [Giờ giấc] Quản lý đánh dấu sai giờ / đúng giờ cho 1 ngày (type rỗng = bỏ đánh dấu). Bot nhận về để đếm 3 ngày sai liên tiếp. */
+export async function setTimingFlag(me: Me, a: Attendance, type: TimingFlagType | '', note = '') {
+  const t = nowIso();
+  const flag = type ? { type, note: note.trim().slice(0, 200), by: me.name, at: t } : null;
+  // botSyncedAt = updatedAt: chỉ đổi đánh dấu, không chặn trạng thái bot gửi lên sau đó (khác với sửa trạng thái / khoá)
+  await updateDoc(doc(db, COL.attendance, a.id), { timingFlag: flag, updatedAt: t, updatedBy: me.name, botSyncedAt: t } as any);
+  await audit(me, 'TIMING_FLAG', `${a.driverName} ngày ${a.date}: ${type ? TIMING_FLAG_LABEL[type] : 'bỏ đánh dấu giờ giấc'}${note ? ' - ' + note : ''}`, a.driverName);
 }
 
 export async function saveExpense(me: Me, e: Partial<Expense> & { id?: string }) {

@@ -91,7 +91,22 @@ export interface Attendance {
   rawMessage?: string;
   updatedAt: string;
   updatedBy?: string;
+  /** [Giờ giấc] Khung giờ tài xế đăng ký lần đầu trong ngày (đổi trước giờ bắt đầu thì lấy khung mới). */
+  registeredRange?: string;
+  /** [Giờ giấc] Lần đầu tài xế báo online trong ngày (ISO). Điểm danh trước từ tối hôm qua thì chưa có. */
+  firstSeenAt?: string;
+  /** [Giờ giấc] Điểm danh trước từ tối hôm trước. */
+  preRegistered?: boolean;
+  /** [Giờ giấc] Bot tự chuyển OFFLINE khi hết khung giờ (không phải tài xế tự off). */
+  autoOffline?: boolean;
+  /** [Giờ giấc] Quản lý đánh dấu: sai giờ (late_start / early_off / no_show) hoặc bỏ lỗi tự động (ok). */
+  timingFlag?: TimingFlag | null;
+  /** [Giờ giấc] Ngày bot đã nhắc nhở trong nhóm vì sai giờ nhiều ngày liền. */
+  timingAdviceAt?: string;
 }
+
+export type TimingFlagType = 'late_start' | 'early_off' | 'no_show' | 'ok';
+export interface TimingFlag { type: TimingFlagType; note?: string; by: string; at: string }
 
 export interface AttendanceEvent {
   id: string;
@@ -232,6 +247,11 @@ export interface BotRecord {
   rawZaloMessage?: string;
   zaloSenderName?: string;
   createdAt?: string;
+  registeredHours?: string;
+  firstSeenTime?: string;
+  preRegistered?: boolean;
+  autoOffline?: boolean;
+  timingAdviceAt?: string;
 }
 
 export function mapBotStatus(s: string): DayStatus {
@@ -281,6 +301,13 @@ export function botRecordToAttendance(rec: BotRecord, driver: Driver, nowIso: st
   const outIso = vnTimeToIso(rec.date, rec.checkOutTime);
   if (inIso && status !== 'absent') out.checkInTime = inIso;
   if (outIso) out.checkOutTime = outIso;
+  // [Giờ giấc] Thông tin để làm báo cáo giờ giấc (bản bot cũ không gửi thì bỏ qua)
+  if (rec.registeredHours) out.registeredRange = rec.registeredHours;
+  const seenIso = vnTimeToIso(rec.date, rec.firstSeenTime);
+  if (seenIso) out.firstSeenAt = seenIso;
+  if (rec.preRegistered) out.preRegistered = true;
+  if (rec.autoOffline) out.autoOffline = true;
+  if (rec.timingAdviceAt) out.timingAdviceAt = rec.timingAdviceAt;
   return out;
 }
 
@@ -332,3 +359,114 @@ export const EXEMPT_FIELDS = ['attendanceExempt', 'exemptAt', 'exemptBy', 'exemp
 
 /** Các trường gắn Zalo: chỉ bot (gắn lần đầu) và Quản trị (gỡ gắn) được đổi, form hồ sơ không ghi đè. */
 export const ZALO_BIND_FIELDS = ['zaloUserId', 'zaloBoundName', 'zaloBoundAt', 'zaloUnboundAt', 'zaloUnboundBy'] as const;
+
+/* ---------------- Giờ giấc: khung đăng ký so với thực tế ---------------- */
+
+/** Ngưỡng (phút): báo online muộn hơn giờ bắt đầu đăng ký / off sớm hơn giờ kết thúc bao nhiêu thì tính sai giờ. Giống bot. */
+export const TIMING_LATE_MIN = 15;
+export const TIMING_EARLY_MIN = 30;
+export const TIMING_STREAK = 3;
+
+export const TIMING_FLAG_LABEL: Record<TimingFlagType, string> = {
+  late_start: 'Chưa thấy lên đúng giờ',
+  early_off: 'Off sớm',
+  no_show: 'Báo online nhưng không chạy',
+  ok: 'Đúng giờ (bỏ lỗi tự động)',
+};
+
+/**
+ * Khung giờ -> phút từ 0h của ngày, giống bot (parseWorkWindow trong server.ts): "7h - 11h", "6h30 - 23h", "08:00 - 14:00",
+ * "22h - 6h" (qua đêm -> 1320..1800), "8h - 2h" (ý là 14h). Không rõ -> null.
+ */
+export function parseWorkWindow(s?: string): { startMin: number; endMin: number } | null {
+  const m = (s || '').match(/(\d{1,2})(?:[h:](\d{1,2}))?h?\s*-\s*(\d{1,2})(?:[h:](\d{1,2}))?/i);
+  if (!m) return null;
+  const sH = Number(m[1]), sM = Number(m[2] || 0), eH = Number(m[3]), eM = Number(m[4] || 0);
+  if (sH > 24 || eH > 24 || sM > 59 || eM > 59) return null;
+  const startMin = sH * 60 + sM;
+  let endMin = eH * 60 + eM;
+  if (endMin <= startMin) endMin += (endMin + 720 > startMin && eH < 12) ? 720 : 1440;
+  return { startMin, endMin };
+}
+
+export const minLabel = (min: number) => {
+  const x = ((min % 1440) + 1440) % 1440, h = Math.floor(x / 60), m = x % 60;
+  return m ? `${h}h${String(m).padStart(2, '0')}` : `${h}h`;
+};
+
+export type TimingKind = 'ok' | 'wrong' | 'leave' | 'absent' | 'unknown' | 'none';
+export interface DayTiming {
+  date: string;
+  kind: TimingKind;
+  registered?: string;
+  /** Phút từ 0h lúc tài xế báo online lần đầu trong ngày. */
+  seenMin?: number;
+  outMin?: number;
+  lateMin?: number;
+  earlyMin?: number;
+  reason?: string;
+  manual?: TimingFlag;
+}
+
+const isPreRegistered = (a: Attendance) => !!a.preRegistered || /Điểm danh sớm|điểm danh trước|sớm cho ngày mai/i.test(a.note || '');
+const isAutoOffline = (a: Attendance) => !!a.autoOffline || /Tự động OFFLINE/i.test(a.note || '');
+
+/** Giờ giấc 1 ngày của 1 tài xế (cùng cách tính với bot). Không có bản ghi -> 'none'. */
+export function dayTiming(a: Attendance | undefined, date = a?.date || ''): DayTiming {
+  const out: DayTiming = { date, kind: 'none' };
+  if (!a) return out;
+  const flag = a.timingFlag && typeof a.timingFlag === 'object' ? a.timingFlag : undefined;
+  if (a.status === 'emergency_leave') return { ...out, kind: 'leave' };
+  const registered = a.registeredRange || a.timeRange || '';
+  if (flag && flag.type !== 'ok') return { ...out, kind: 'wrong', manual: flag, registered, reason: TIMING_FLAG_LABEL[flag.type] + (flag.note ? `: ${flag.note}` : '') };
+  if (a.status === 'absent') return { ...out, kind: 'absent' };
+  const reg = parseWorkWindow(registered);
+  if (!reg) return { ...out, kind: flag ? 'ok' : 'unknown', manual: flag, registered };
+  out.registered = registered;
+  const seen = vnMinutes(a.firstSeenAt) ?? (isPreRegistered(a) ? null : vnMinutes(a.checkInTime));
+  const reasons: string[] = [];
+  if (seen != null) {
+    out.seenMin = seen;
+    const late = seen - reg.startMin;
+    if (late > TIMING_LATE_MIN) { out.lateMin = late; reasons.push(`Đăng ký ${minLabel(reg.startMin)}, ${minLabel(seen)} mới báo online`); }
+  }
+  let outMin = vnMinutes(a.checkOutTime);
+  if (outMin != null && a.status === 'off_duty') {
+    const cur = parseWorkWindow(a.timeRange) || reg;
+    if (cur.endMin > 1440 && outMin < cur.startMin) outMin += 1440;
+    out.outMin = outMin;
+    const early = cur.endMin - outMin;
+    if (!isAutoOffline(a) && early > TIMING_EARLY_MIN) { out.earlyMin = early; reasons.push(`Off ${minLabel(outMin)}, sớm hơn ${minLabel(cur.endMin)}`); }
+  }
+  if (flag) return { ...out, kind: 'ok', manual: flag };
+  if (reasons.length) return { ...out, kind: 'wrong', reason: reasons.join('; ') };
+  return { ...out, kind: 'ok' };
+}
+
+/**
+ * Tổng hợp giờ giấc 1 tài xế qua nhiều ngày. days: các ngày cũ -> mới.
+ * Chuỗi sai giờ: số ngày ĐI LÀM sai giờ liền nhau gần nhất (ngày nghỉ / không điểm danh không tính, không cắt chuỗi);
+ * hôm nay chỉ tính khi đã sai (ca chưa xong).
+ */
+export function timingSummary(days: DayTiming[], today: string) {
+  const worked = days.filter(d => d.kind === 'ok' || d.kind === 'wrong' || d.kind === 'unknown');
+  const wrong = days.filter(d => d.kind === 'wrong');
+  const judged = days.filter(d => d.kind === 'ok' || d.kind === 'wrong');
+  let streak = 0;
+  for (let i = days.length - 1; i >= 0; i--) {
+    const d = days[i];
+    if (d.date > today) continue;
+    if (d.kind === 'wrong') streak++;
+    else if (d.kind === 'ok' && d.date < today) break;
+  }
+  const lates = days.filter(d => d.lateMin).map(d => d.lateMin!);
+  return {
+    worked: worked.length,
+    leave: days.filter(d => d.kind === 'leave').length,
+    absent: days.filter(d => d.kind === 'absent' || (d.kind === 'none' && d.date < today)).length,
+    wrong: wrong.length,
+    streak,
+    onTimeRate: judged.length ? Math.round((100 * (judged.length - wrong.length)) / judged.length) : null,
+    avgLate: lates.length ? Math.round(lates.reduce((s, x) => s + x, 0) / lates.length) : 0,
+  };
+}
