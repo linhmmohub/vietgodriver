@@ -5,7 +5,7 @@ import {
 import { db } from './firebase';
 import { friendlyError } from './errors';
 import {
-  COL, type Attendance, type AttendanceEvent, type Driver, type Expense, type DayStatus, type TimingFlagType, type OpsSettings, DEFAULT_OPS_SETTINGS, validWorkHours, attendanceDocId, digits, ZALO_BIND_FIELDS, EXEMPT_FIELDS, TIMING_FLAG_LABEL,
+  COL, type Attendance, type AttendanceEvent, type Driver, type Expense, type DayStatus, type TimingFlagType, type OpsSettings, DEFAULT_OPS_SETTINGS, validWorkHours, type SurgeSettings, DEFAULT_SURGE_SETTINGS, surgeSettingsError, surgePct, attendanceDocId, digits, ZALO_BIND_FIELDS, EXEMPT_FIELDS, TIMING_FLAG_LABEL,
 } from '../../shared/model';
 import type { Me } from './session';
 
@@ -144,9 +144,25 @@ export async function setTimingFlag(me: Me, a: Attendance, type: TimingFlagType 
 }
 
 /** [Giờ hoạt động] Cài đặt chung (giờ hoạt động VietGo). Chưa đặt / không đọc được -> mặc định 6h - 23h59. */
-export function useOpsSettings(): OpsSettings & { ready: boolean; error: string | null } {
+export function useOpsSettings(): OpsSettings & SurgeSettings & { ready: boolean; error: string | null } {
   const { rows, ready, error } = useShared<OpsSettings>('ops_settings', () => doc(db, COL.settings, 'main'));
-  return { ...DEFAULT_OPS_SETTINGS, ...(rows[0] || {}), ready, error };
+  return { ...DEFAULT_OPS_SETTINGS, ...DEFAULT_SURGE_SETTINGS, ...(rows[0] || {}), ready, error };
+}
+/** [Mưa] Bật / tắt trời mưa. Bật: bot báo @All 3 nhóm (trong ~2 phút). Tắt: không báo. */
+export async function setRainOn(me: Me, on: boolean, multiplier: number) {
+  const err = surgeSettingsError({ rainMultiplier: multiplier });
+  if (err) throw new Error(err);
+  const t = nowIso();
+  await setDoc(doc(db, COL.settings, 'main'), { rainOn: on, rainMultiplier: Number(multiplier), ...(on ? { rainOnAt: t } : {}), updatedAt: t, updatedBy: me.name }, { merge: true });
+  await audit(me, 'SETTINGS_UPDATE', on ? `BẬT trời mưa: giá x${multiplier} (tăng ${surgePct(multiplier)})` : 'TẮT trời mưa');
+}
+/** [Mưa - giờ đêm - thanh tra] Lưu hệ số giá và khung giờ (không đổi trạng thái bật mưa). */
+export async function saveSurgeSettings(me: Me, x: Omit<SurgeSettings, 'rainOn' | 'rainOnAt'>) {
+  const v = { ...x, rainMultiplier: Number(x.rainMultiplier), nightMultiplier: Number(x.nightMultiplier), nightNoticeMin: Number(x.nightNoticeMin), inspectWindows: String(x.inspectWindows).replace(/\s+/g, '') };
+  const err = surgeSettingsError(v);
+  if (err) throw new Error(err);
+  await setDoc(doc(db, COL.settings, 'main'), { ...v, updatedAt: nowIso(), updatedBy: me.name }, { merge: true });
+  await audit(me, 'SETTINGS_UPDATE', `Cài giá mưa x${v.rainMultiplier}; giờ đêm ${v.nightOn ? `${v.nightStart}-${v.nightEnd} x${v.nightMultiplier}, báo trước ${v.nightNoticeMin} phút` : 'tắt'}; thanh tra ${v.inspectOn ? v.inspectWindows : 'tắt'}`);
 }
 export async function saveWorkHours(me: Me, workStart: string, workEnd: string) {
   if (!validWorkHours(workStart, workEnd)) throw new Error('Giờ không hợp lệ: giờ kết thúc phải sau giờ bắt đầu (VD 06:00 đến 23:59).');

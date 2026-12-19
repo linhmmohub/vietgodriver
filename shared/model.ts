@@ -18,8 +18,62 @@ export const COL = {
 } as const;
 
 /** [Giờ hoạt động] Giờ hoạt động VietGo (Cài đặt). Tài xế báo "full time / cả ngày" = làm cả khung này. Bot lấy về cùng danh sách tài xế. */
-export interface OpsSettings { workStart: string; workEnd: string; updatedAt?: string; updatedBy?: string }
+export interface OpsSettings extends Partial<SurgeSettings> { workStart: string; workEnd: string; updatedAt?: string; updatedBy?: string }
 export const DEFAULT_OPS_SETTINGS: OpsSettings = { workStart: '06:00', workEnd: '23:59' };
+
+/**
+ * [Mưa - giờ đêm - thanh tra] Quản trị bật "Trời mưa" -> bot báo @All 3 nhóm, giá xN. Giờ đêm -> bot báo @All trước N phút.
+ * Ban thanh tra: bot gửi 2 lần/ngày vào giờ ngẫu nhiên trong các khung, nội dung theo thời tiết Nghi Sơn lúc đó, kèm ảnh.
+ */
+export interface SurgeSettings {
+  rainOn: boolean; rainOnAt: string; rainMultiplier: number;
+  nightOn: boolean; nightStart: string; nightEnd: string; nightMultiplier: number; nightNoticeMin: number;
+  inspectOn: boolean; inspectWindows: string; inspectTagAll: boolean;
+}
+export const DEFAULT_SURGE_SETTINGS: SurgeSettings = {
+  rainOn: false, rainOnAt: '', rainMultiplier: 1.3,
+  nightOn: true, nightStart: '22:00', nightEnd: '23:59', nightMultiplier: 1.5, nightNoticeMin: 20,
+  inspectOn: true, inspectWindows: '09:00-12:00,15:00-22:00', inspectTagAll: false,
+};
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+/** "09:00-12:00,15:00-22:00" -> các khung hợp lệ. Có khung sai thì trả null. */
+export function parseInspectWindows(s: string): { start: string; end: string }[] | null {
+  const parts = String(s || '').split(/[,;]/).map(x => x.trim()).filter(Boolean);
+  if (!parts.length || parts.length > 4) return null;
+  const out = parts.map(p => { const [a, b] = p.split('-').map(x => x.trim()); return HHMM.test(a) && HHMM.test(b) && b > a ? { start: a, end: b } : null; });
+  return out.every(Boolean) ? out as { start: string; end: string }[] : null;
+}
+/** Kiểm tra cài đặt mưa / đêm / thanh tra. Trả câu báo lỗi, hoặc null nếu hợp lệ. */
+export function surgeSettingsError(x: Partial<SurgeSettings>): string | null {
+  const mult = (n: any) => Number.isFinite(Number(n)) && Number(n) >= 1 && Number(n) <= 5;
+  if (x.rainMultiplier !== undefined && !mult(x.rainMultiplier)) return 'Hệ số giá mưa phải từ 1 đến 5 (VD 1.3 = tăng 30%).';
+  if (x.nightMultiplier !== undefined && !mult(x.nightMultiplier)) return 'Hệ số giá đêm phải từ 1 đến 5 (VD 1.5 = tăng 50%).';
+  if ((x.nightStart !== undefined || x.nightEnd !== undefined) && !validWorkHours(String(x.nightStart), String(x.nightEnd))) return 'Giờ đêm không hợp lệ: giờ kết thúc phải sau giờ bắt đầu (VD 22:00 đến 23:59).';
+  if (x.nightNoticeMin !== undefined && !(Number.isInteger(Number(x.nightNoticeMin)) && Number(x.nightNoticeMin) >= 0 && Number(x.nightNoticeMin) <= 120)) return 'Số phút báo trước giờ đêm phải từ 0 đến 120.';
+  if (x.inspectWindows !== undefined && !parseInspectWindows(x.inspectWindows)) return 'Khung giờ thanh tra không hợp lệ (VD 09:00-12:00,15:00-22:00).';
+  return null;
+}
+/** Cài đặt gửi cho bot: trường nào thiếu / sai thì dùng mặc định. */
+export function surgeForBot(d: Partial<SurgeSettings>): SurgeSettings {
+  const D = DEFAULT_SURGE_SETTINGS;
+  const okMult = (n: any, def: number) => (Number.isFinite(Number(n)) && Number(n) >= 1 && Number(n) <= 5 ? Math.round(Number(n) * 100) / 100 : def);
+  const night = validWorkHours(String(d.nightStart), String(d.nightEnd)) ? { nightStart: String(d.nightStart), nightEnd: String(d.nightEnd) } : { nightStart: D.nightStart, nightEnd: D.nightEnd };
+  const notice = Number(d.nightNoticeMin);
+  return {
+    rainOn: d.rainOn === undefined ? D.rainOn : !!d.rainOn,
+    rainOnAt: String(d.rainOnAt || ''),
+    rainMultiplier: okMult(d.rainMultiplier, D.rainMultiplier),
+    nightOn: d.nightOn === undefined ? D.nightOn : !!d.nightOn,
+    ...night,
+    nightMultiplier: okMult(d.nightMultiplier, D.nightMultiplier),
+    nightNoticeMin: d.nightNoticeMin !== undefined && Number.isInteger(notice) && notice >= 0 && notice <= 120 ? notice : D.nightNoticeMin,
+    inspectOn: d.inspectOn === undefined ? D.inspectOn : !!d.inspectOn,
+    inspectWindows: d.inspectWindows && parseInspectWindows(d.inspectWindows) ? String(d.inspectWindows) : D.inspectWindows,
+    inspectTagAll: !!d.inspectTagAll,
+  };
+}
+/** 1.3 -> "30%" */
+export const surgePct = (m: number) => `${Math.round((Number(m) - 1) * 100)}%`;
 /** "HH:mm" hợp lệ và giờ kết thúc sau giờ bắt đầu. */
 export function validWorkHours(start: string, end: string) {
   const ok = (t: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t);

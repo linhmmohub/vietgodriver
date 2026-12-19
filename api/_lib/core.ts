@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import {
   COL, type Attendance, type AttendanceEvent, type BotRecord, type Driver, type Role, type OpsSettings,
-  DEFAULT_OPS_SETTINGS, validWorkHours, botRecordToAttendance, driverForBot, isActiveDriver, matchDriver, vnToday, addDays, digits,
+  DEFAULT_OPS_SETTINGS, validWorkHours, surgeForBot, botRecordToAttendance, driverForBot, isActiveDriver, matchDriver, vnToday, addDays, digits,
 } from '../../shared/model.js';
 import { HttpError, hashPassword, verifyPassword } from './http.js';
 
@@ -251,7 +251,9 @@ export async function opsSettingsForBot(db: Firestore) {
   const snap = await db.collection(COL.settings).doc('main').get();
   const d = (snap.exists ? snap.data() : {}) as Partial<OpsSettings>;
   const workStart = String(d.workStart || DEFAULT_OPS_SETTINGS.workStart), workEnd = String(d.workEnd || DEFAULT_OPS_SETTINGS.workEnd);
-  return validWorkHours(workStart, workEnd) ? { workStart, workEnd } : { ...DEFAULT_OPS_SETTINGS };
+  const hours = validWorkHours(workStart, workEnd) ? { workStart, workEnd } : { workStart: DEFAULT_OPS_SETTINGS.workStart, workEnd: DEFAULT_OPS_SETTINGS.workEnd };
+  // [Mưa - giờ đêm - thanh tra] gửi kèm cho bot
+  return { ...hours, ...surgeForBot(d) };
 }
 
 export async function webChangesSince(db: Firestore, sinceIso: string, now = new Date()) {

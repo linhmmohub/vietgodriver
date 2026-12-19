@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Plus, KeyRound, Pencil, Lock, LockOpen, Trash2 } from 'lucide-react';
 import { useSession } from '../lib/session';
-import { useBotStatus, useOpsSettings, saveWorkHours } from '../lib/data';
+import { useBotStatus, useOpsSettings, saveWorkHours, setRainOn, saveSurgeSettings } from '../lib/data';
 import { Card, PageHeader, Btn, Field, Input, Select, Modal, Tag, ErrorBox, timeVN, dateVN } from '../components/ui';
 
 export default function SettingsPage() {
@@ -12,6 +12,7 @@ export default function SettingsPage() {
       <div className="grid lg:grid-cols-2 gap-4">
         <BotCard />
         <WorkHoursCard />
+        <div className="lg:col-span-2"><SurgeCard /></div>
         <PasswordCard />
         {me!.role === 'admin' && <div className="lg:col-span-2"><UsersCard /></div>}
       </div>
@@ -68,6 +69,90 @@ function WorkHoursCard() {
         </div>
         <Btn onClick={save} disabled={busy || !start || !end || (start === s.workStart && end === s.workEnd)}>Lưu giờ hoạt động</Btn>
       </>) : <p className="text-xs text-slate-400">Chỉ Quản trị đổi được giờ hoạt động.</p>}
+    </Card>
+  );
+}
+
+/** [Mưa - giờ đêm - thanh tra] Nút bật trời mưa + hệ số giá, giờ đêm, ban thanh tra. Bot nhận trong khoảng 2 phút. */
+function SurgeCard() {
+  const { me } = useSession();
+  const s = useOpsSettings();
+  const isAdmin = me!.role === 'admin';
+  const [f, setF] = useState({ rainMultiplier: '1.3', nightOn: true, nightStart: '22:00', nightEnd: '23:59', nightMultiplier: '1.5', nightNoticeMin: '20', inspectOn: true, inspectWindows: '09:00-12:00,15:00-22:00', inspectTagAll: false });
+  const [msg, setMsg] = useState<string | null>(null); const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const fromServer = () => ({
+    rainMultiplier: String(s.rainMultiplier), nightOn: !!s.nightOn, nightStart: s.nightStart, nightEnd: s.nightEnd, nightMultiplier: String(s.nightMultiplier),
+    nightNoticeMin: String(s.nightNoticeMin), inspectOn: !!s.inspectOn, inspectWindows: s.inspectWindows, inspectTagAll: !!s.inspectTagAll,
+  });
+  const serverKey = JSON.stringify(fromServer());
+  useEffect(() => { if (s.ready) setF(fromServer()); }, [s.ready, serverKey]);
+  const changed = JSON.stringify(f) !== serverKey;
+  const pct = (m: any) => { const n = Number(String(m).replace(',', '.')); return Number.isFinite(n) && n >= 1 ? `${Math.round((n - 1) * 100)}%` : '–'; };
+  const lbl = (t: string) => { const [h, m] = (t || '').split(':'); return !h ? '' : m === '00' ? `${Number(h)}h` : `${Number(h)}h${m}`; };
+  const num = (x: string) => Number(String(x).replace(',', '.'));
+
+  async function toggleRain() {
+    const on = !s.rainOn;
+    if (on && !confirm(`Bật TRỜI MƯA (giá x${s.rainMultiplier}, tăng ${pct(s.rainMultiplier)})?\nBot sẽ gửi tin @All động viên anh em vào các nhóm Zalo trong khoảng 2 phút.`)) return;
+    setErr(null); setMsg(null); setBusy(true);
+    try { await setRainOn(me!, on, Number(s.rainMultiplier)); setMsg(on ? 'Đã BẬT trời mưa. Bot báo @All vào các nhóm trong khoảng 2 phút.' : 'Đã TẮT trời mưa (bot không báo gì).'); }
+    catch (x: any) { setErr(x.message); } finally { setBusy(false); }
+  }
+  async function save() {
+    setErr(null); setMsg(null); setBusy(true);
+    try {
+      await saveSurgeSettings(me!, { ...f, rainMultiplier: num(f.rainMultiplier), nightMultiplier: num(f.nightMultiplier), nightNoticeMin: num(f.nightNoticeMin) });
+      setMsg('Đã lưu. Bot nhận cài đặt mới trong khoảng 2 phút.');
+    } catch (x: any) { setErr(x.message); } finally { setBusy(false); }
+  }
+  const set = (k: keyof typeof f) => (e: any) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
+  const box = 'h-4 w-4 rounded border-slate-300';
+  return (
+    <Card className="p-4 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="font-medium">Giá mưa, giờ đêm &amp; Ban thanh tra</h2>
+        {s.rainOn ? <Tag tone="sky">🌧️ Đang bật trời mưa: x{s.rainMultiplier} (+{pct(s.rainMultiplier)})</Tag> : <Tag>Trời mưa: đang tắt</Tag>}
+      </div>
+      <ErrorBox error={err} />{msg && <div className="text-sm text-emerald-700">{msg}</div>}
+
+      <div className="rounded-lg border border-slate-200 p-3 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="text-sm">
+            <b>🌧️ Trời mưa</b>
+            <p className="text-slate-500">Bật: bot gửi tin @All động viên anh em vào các nhóm, giá tăng theo hệ số dưới. Tắt: bot không báo gì.</p>
+          </div>
+          {isAdmin && <Btn variant={s.rainOn ? 'outline' : 'primary'} onClick={toggleRain} disabled={busy || !s.ready}>{s.rainOn ? 'TẮT trời mưa' : 'BẬT trời mưa'}</Btn>}
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <Field label={`Hệ số giá mưa (tăng ${pct(f.rainMultiplier)})`}><Input inputMode="decimal" value={f.rainMultiplier} onChange={set('rainMultiplier')} disabled={!isAdmin} /></Field>
+        </div>
+      </div>
+
+      <div className="rounded-lg border border-slate-200 p-3 space-y-2">
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" className={box} checked={f.nightOn} onChange={set('nightOn')} disabled={!isAdmin} /><b>🌙 Giờ đêm</b></label>
+        <p className="text-sm text-slate-500">Hiện tại: {s.nightOn ? <>từ <b className="text-slate-800">{lbl(s.nightStart)} – {lbl(s.nightEnd)}</b>, giá x{s.nightMultiplier} (+{pct(s.nightMultiplier)}), bot báo @All trước {s.nightNoticeMin} phút.</> : 'đang tắt.'}</p>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <Field label="Bắt đầu"><Input type="time" value={f.nightStart} onChange={set('nightStart')} disabled={!isAdmin || !f.nightOn} /></Field>
+          <Field label="Kết thúc"><Input type="time" value={f.nightEnd} onChange={set('nightEnd')} disabled={!isAdmin || !f.nightOn} /></Field>
+          <Field label={`Hệ số giá đêm (tăng ${pct(f.nightMultiplier)})`}><Input inputMode="decimal" value={f.nightMultiplier} onChange={set('nightMultiplier')} disabled={!isAdmin || !f.nightOn} /></Field>
+          <Field label="Báo trước (phút)"><Input type="number" min={0} max={120} value={f.nightNoticeMin} onChange={set('nightNoticeMin')} disabled={!isAdmin || !f.nightOn} /></Field>
+        </div>
+      </div>
+
+      <div className="rounded-lg border border-slate-200 p-3 space-y-2">
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" className={box} checked={f.inspectOn} onChange={set('inspectOn')} disabled={!isAdmin} /><b>🕵️ Ban thanh tra VietGo</b></label>
+        <p className="text-sm text-slate-500">
+          Mỗi ngày bot gửi 1 tin kèm ảnh vào giờ ngẫu nhiên trong mỗi khung. Bot xem thời tiết Nghi Sơn lúc đó: đang mưa thì thanh tra thùng giao đồ ăn và đơn ngoài;
+          không mưa thì thanh tra đồng phục, thùng giao đồ ăn và đơn ngoài nền tảng. Ảnh lấy trong thư mục <code>zalobot/anh_thanh_tra</code> trên máy chạy bot.
+        </p>
+        <div className="grid sm:grid-cols-2 gap-3">
+          <Field label="Khung giờ (cách nhau dấu phẩy)"><Input value={f.inspectWindows} onChange={set('inspectWindows')} disabled={!isAdmin || !f.inspectOn} placeholder="09:00-12:00,15:00-22:00" /></Field>
+          <label className="flex items-center gap-2 text-sm sm:mt-6"><input type="checkbox" className={box} checked={f.inspectTagAll} onChange={set('inspectTagAll')} disabled={!isAdmin || !f.inspectOn} />Tag @All trong tin thanh tra</label>
+        </div>
+      </div>
+
+      {isAdmin ? <Btn onClick={save} disabled={busy || !changed}>Lưu cài đặt</Btn> : <p className="text-xs text-slate-400">Chỉ Quản trị bật mưa và đổi được các cài đặt này.</p>}
     </Card>
   );
 }
