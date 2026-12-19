@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Plus, KeyRound, Pencil, Lock, LockOpen, Trash2 } from 'lucide-react';
 import { useSession } from '../lib/session';
-import { useBotStatus } from '../lib/data';
+import { useBotStatus, useOpsSettings, saveWorkHours } from '../lib/data';
 import { Card, PageHeader, Btn, Field, Input, Select, Modal, Tag, ErrorBox, timeVN, dateVN } from '../components/ui';
 
 export default function SettingsPage() {
@@ -11,6 +11,7 @@ export default function SettingsPage() {
       <PageHeader title="Cài đặt" />
       <div className="grid lg:grid-cols-2 gap-4">
         <BotCard />
+        <WorkHoursCard />
         <PasswordCard />
         {me!.role === 'admin' && <div className="lg:col-span-2"><UsersCard /></div>}
       </div>
@@ -34,6 +35,39 @@ function BotCard() {
           {s.lastError && <><dt className="text-slate-500">Lỗi gần nhất</dt><dd className="text-rose-600 text-xs">{s.lastError}</dd></>}
         </dl>
       )}
+    </Card>
+  );
+}
+
+/** [Giờ hoạt động] Giờ hoạt động VietGo: tài xế báo "online [mã] full time / cả ngày" = làm cả khung này. */
+function WorkHoursCard() {
+  const { me } = useSession();
+  const s = useOpsSettings();
+  const isAdmin = me!.role === 'admin';
+  const [start, setStart] = useState(''); const [end, setEnd] = useState('');
+  const [msg, setMsg] = useState<string | null>(null); const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (s.ready) { setStart(s.workStart); setEnd(s.workEnd); } }, [s.ready, s.workStart, s.workEnd]);
+  const lbl = (t: string) => { const [h, m] = (t || '').split(':'); return !h ? '' : m === '00' ? `${Number(h)}h` : `${Number(h)}h${m}`; };
+  async function save() {
+    setErr(null); setMsg(null); setBusy(true);
+    try { await saveWorkHours(me!, start, end); setMsg('Đã lưu. Bot nhận giờ mới trong khoảng 2 phút.'); } catch (x: any) { setErr(x.message); } finally { setBusy(false); }
+  }
+  return (
+    <Card className="p-4 space-y-3">
+      <h2 className="font-medium">Giờ hoạt động VietGo</h2>
+      <p className="text-sm text-slate-500">
+        Hiện tại: <b className="text-slate-800">{lbl(s.workStart)} – {lbl(s.workEnd)}</b>. Tài xế điểm danh “online [4 số] full time” hoặc “cả ngày”
+        được hiểu là làm cả khung này (tới giờ kết thúc thì tự offline). Tài xế hỏi bot “VietGo làm mấy giờ” thì bot trả lời theo giờ này.
+      </p>
+      <ErrorBox error={err} />{msg && <div className="text-sm text-emerald-700">{msg}</div>}
+      {isAdmin ? (<>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Bắt đầu"><Input type="time" value={start} onChange={e => setStart(e.target.value)} /></Field>
+          <Field label="Kết thúc"><Input type="time" value={end} onChange={e => setEnd(e.target.value)} /></Field>
+        </div>
+        <Btn onClick={save} disabled={busy || !start || !end || (start === s.workStart && end === s.workEnd)}>Lưu giờ hoạt động</Btn>
+      </>) : <p className="text-xs text-slate-400">Chỉ Quản trị đổi được giờ hoạt động.</p>}
     </Card>
   );
 }

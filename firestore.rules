@@ -45,6 +45,11 @@ service cloud.firestore {
     match /bot_status/{id} {
       allow read: if staff();
     }
+    // Cài đặt chung (giờ hoạt động VietGo): ai cũng xem được, chỉ Quản trị sửa
+    match /ops_settings/{id} {
+      allow read: if staff();
+      allow write: if admin();
+    }
     match /driver_change_requests/{id} {
       allow read: if staff();
     }

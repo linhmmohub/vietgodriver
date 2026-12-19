@@ -5,7 +5,7 @@ import {
 import { db } from './firebase';
 import { friendlyError } from './errors';
 import {
-  COL, type Attendance, type AttendanceEvent, type Driver, type Expense, type DayStatus, type TimingFlagType, attendanceDocId, digits, ZALO_BIND_FIELDS, EXEMPT_FIELDS, TIMING_FLAG_LABEL,
+  COL, type Attendance, type AttendanceEvent, type Driver, type Expense, type DayStatus, type TimingFlagType, type OpsSettings, DEFAULT_OPS_SETTINGS, validWorkHours, attendanceDocId, digits, ZALO_BIND_FIELDS, EXEMPT_FIELDS, TIMING_FLAG_LABEL,
 } from '../../shared/model';
 import type { Me } from './session';
 
@@ -141,6 +141,17 @@ export async function setTimingFlag(me: Me, a: Attendance, type: TimingFlagType 
   // botSyncedAt = updatedAt: chỉ đổi đánh dấu, không chặn trạng thái bot gửi lên sau đó (khác với sửa trạng thái / khoá)
   await updateDoc(doc(db, COL.attendance, a.id), { timingFlag: flag, updatedAt: t, updatedBy: me.name, botSyncedAt: t } as any);
   await audit(me, 'TIMING_FLAG', `${a.driverName} ngày ${a.date}: ${type ? TIMING_FLAG_LABEL[type] : 'bỏ đánh dấu giờ giấc'}${note ? ' - ' + note : ''}`, a.driverName);
+}
+
+/** [Giờ hoạt động] Cài đặt chung (giờ hoạt động VietGo). Chưa đặt / không đọc được -> mặc định 6h - 23h59. */
+export function useOpsSettings(): OpsSettings & { ready: boolean; error: string | null } {
+  const { rows, ready, error } = useShared<OpsSettings>('ops_settings', () => doc(db, COL.settings, 'main'));
+  return { ...DEFAULT_OPS_SETTINGS, ...(rows[0] || {}), ready, error };
+}
+export async function saveWorkHours(me: Me, workStart: string, workEnd: string) {
+  if (!validWorkHours(workStart, workEnd)) throw new Error('Giờ không hợp lệ: giờ kết thúc phải sau giờ bắt đầu (VD 06:00 đến 23:59).');
+  await setDoc(doc(db, COL.settings, 'main'), { workStart, workEnd, updatedAt: nowIso(), updatedBy: me.name }, { merge: true });
+  await audit(me, 'SETTINGS_UPDATE', `Đổi giờ hoạt động VietGo: ${workStart} - ${workEnd}`);
 }
 
 export async function saveExpense(me: Me, e: Partial<Expense> & { id?: string }) {

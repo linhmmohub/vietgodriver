@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import {
-  COL, type Attendance, type AttendanceEvent, type BotRecord, type Driver, type Role,
-  botRecordToAttendance, driverForBot, isActiveDriver, matchDriver, vnToday, addDays, digits,
+  COL, type Attendance, type AttendanceEvent, type BotRecord, type Driver, type Role, type OpsSettings,
+  DEFAULT_OPS_SETTINGS, validWorkHours, botRecordToAttendance, driverForBot, isActiveDriver, matchDriver, vnToday, addDays, digits,
 } from '../../shared/model.js';
 import { HttpError, hashPassword, verifyPassword } from './http.js';
 
@@ -246,6 +246,14 @@ export async function unbindZalo(db: Firestore, who: { uid: string; name: string
 }
 
 /** Thay đổi do quản lý làm trên web (khoá/mở khoá, đổi trạng thái) để bot áp dụng lại. */
+/** [Giờ hoạt động] Cài đặt chung cho bot (giờ hoạt động VietGo). 1 lượt đọc. */
+export async function opsSettingsForBot(db: Firestore) {
+  const snap = await db.collection(COL.settings).doc('main').get();
+  const d = (snap.exists ? snap.data() : {}) as Partial<OpsSettings>;
+  const workStart = String(d.workStart || DEFAULT_OPS_SETTINGS.workStart), workEnd = String(d.workEnd || DEFAULT_OPS_SETTINGS.workEnd);
+  return validWorkHours(workStart, workEnd) ? { workStart, workEnd } : { ...DEFAULT_OPS_SETTINGS };
+}
+
 export async function webChangesSince(db: Firestore, sinceIso: string, now = new Date()) {
   const today = vnToday(now);
   // 7 ngày gần nhất: Quản lý có thể đánh dấu sai giờ cho mấy ngày trước (bot dùng để đếm 3 ngày sai liên tiếp)

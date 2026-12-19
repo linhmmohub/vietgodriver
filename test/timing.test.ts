@@ -46,3 +46,13 @@ test('Chuỗi sai giờ: ngày nghỉ không cắt chuỗi, ngày đúng giờ t
   const s2 = timingSummary([mk('2026-12-15', 'wrong'), mk('2026-12-16', 'ok'), mk('2026-12-17', 'wrong')], '2026-12-18');
   assert.equal(s2.streak, 1);
 });
+
+test('Giờ hoạt động: full time "Cả ngày (6h - 23h59)" tính từ 6h tới 23h59', async () => {
+  const { validWorkHours, parseWorkWindow } = await import('../shared/model');
+  assert.deepEqual(parseWorkWindow('Cả ngày (6h - 23h59)'), { startMin: 360, endMin: 1439 });
+  assert.equal(dayTiming(att({ checkInTime: '06:10:00', workHoursExpected: 'Cả ngày (6h - 23h59)' })).kind, 'ok');
+  assert.equal(dayTiming(att({ checkInTime: '08:00:00', workHoursExpected: 'Cả ngày (6h - 23h59)' })).kind, 'wrong');
+  assert.ok(validWorkHours('06:00', '23:59'));
+  assert.ok(!validWorkHours('23:00', '06:00'));
+  assert.ok(!validWorkHours('6:00', '23:59'));
+});

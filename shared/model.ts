@@ -14,7 +14,17 @@ export const COL = {
   receipts: 'bot_receipts',
   botStatus: 'bot_status',
   changeRequests: 'driver_change_requests',
+  settings: 'ops_settings',
 } as const;
+
+/** [Giờ hoạt động] Giờ hoạt động VietGo (Cài đặt). Tài xế báo "full time / cả ngày" = làm cả khung này. Bot lấy về cùng danh sách tài xế. */
+export interface OpsSettings { workStart: string; workEnd: string; updatedAt?: string; updatedBy?: string }
+export const DEFAULT_OPS_SETTINGS: OpsSettings = { workStart: '06:00', workEnd: '23:59' };
+/** "HH:mm" hợp lệ và giờ kết thúc sau giờ bắt đầu. */
+export function validWorkHours(start: string, end: string) {
+  const ok = (t: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t);
+  return ok(start) && ok(end) && end > start;
+}
 
 export type Role = 'admin' | 'manager';
 

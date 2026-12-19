@@ -1,0 +1,19 @@
+// Chỉ chạy trên Firebase Emulator: giờ hoạt động gửi cho bot
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { adminDb } from '../api/_lib/admin.ts';
+import { opsSettingsForBot } from '../api/_lib/core.ts';
+
+const onEmulator = !!process.env.FIRESTORE_EMULATOR_HOST;
+
+test('giờ hoạt động: mặc định 06:00-23:59, đọc cài đặt Quản trị, cài đặt sai thì dùng mặc định', { skip: !onEmulator && 'chỉ chạy trên Firebase Emulator' }, async () => {
+  const db = adminDb();
+  const ref = db.collection('ops_settings').doc('main');
+  await ref.delete();
+  assert.deepEqual(await opsSettingsForBot(db), { workStart: '06:00', workEnd: '23:59' });
+  await ref.set({ workStart: '06:30', workEnd: '23:00' });
+  assert.deepEqual(await opsSettingsForBot(db), { workStart: '06:30', workEnd: '23:00' });
+  await ref.set({ workStart: '23:00', workEnd: '06:00' });
+  assert.deepEqual(await opsSettingsForBot(db), { workStart: '06:00', workEnd: '23:59' });
+  await ref.delete();
+});
