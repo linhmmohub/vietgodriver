@@ -435,8 +435,10 @@ export function dayTiming(a: Attendance | undefined, date = a?.date || ''): DayT
   out.registered = registered;
   const seen = vnMinutes(a.firstSeenAt) ?? (isPreRegistered(a) ? null : vnMinutes(a.checkInTime));
   const reasons: string[] = [];
-  if (seen != null) {
-    out.seenMin = seen;
+  // Full time / cả ngày: giờ bắt đầu tính từ lúc tài xế nhắn online, không tính muộn (chỉ xét off sớm)
+  const fullDay = /cả ngày|ca ngay|toàn ca|full/i.test(registered);
+  if (seen != null) out.seenMin = seen;
+  if (seen != null && !fullDay) {
     const late = seen - reg.startMin;
     if (late > TIMING_LATE_MIN) { out.lateMin = late; reasons.push(`Đăng ký ${minLabel(reg.startMin)}, ${minLabel(seen)} mới báo online`); }
   }
